@@ -64,6 +64,14 @@
   --mc-danger-fg: #9f1239;
   --mc-info-fg: #1d4ed8;
 
+  /* ================= 草稿墨迹（4 色） =================
+     墨迹是画在 canvas 上的，不跟随 currentColor；深浅色各给一套值。
+     「墨黑」在暗色下变成浅墨（等同正文色），否则深底上的黑笔道不可见。 */
+  --mc-ink-black: #17171f;
+  --mc-ink-red: #c02646;
+  --mc-ink-blue: #1d4ed8;
+  --mc-ink-green: #0c7a3c;
+
   /* ================= 中性色（浅色主题：真灰，不用冷蓝灰） ================= */
   --mc-bg: #f6f6fb;
   --mc-bg-elevated: #ffffff;
@@ -308,6 +316,12 @@ html[data-theme='dark'] {
   --mc-warning-fg: #e7cc84;
   --mc-danger-fg: #fda4af;
   --mc-info-fg: #93c5fd;
+
+  /* 草稿墨迹：暗色下同样 4 色；「墨黑」取正文色，画在深底上仍然清楚 */
+  --mc-ink-black: #e9e9e7;
+  --mc-ink-red: #fb7185;
+  --mc-ink-blue: #7aa2ff;
+  --mc-ink-green: #4ade80;
 
   --mc-bg: #121213;
   --mc-bg-elevated: #1a1a1c;

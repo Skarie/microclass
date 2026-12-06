@@ -1,50 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
+import QuizDraftModeSwitch from './QuizDraftModeSwitch.vue';
+import QuizDraftSurface from './QuizDraftSurface.vue';
 import QuizDraftToolbar from './QuizDraftToolbar.vue';
-import { useDraftCanvas, type DraftTool } from '@/composables/use-draft-canvas';
-import type { DraftStroke } from '@/composables/use-quiz-draft';
+import { useDraft } from '@/composables/use-draft-context';
 
 /**
- * 题目旁草稿面板：桌面右侧滑出，移动端底部抽屉（约 55vh）。
- * 画板只画当前题的笔画；换题由父级切换传入的 strokes，内容本身不销毁。
+ * 侧边草稿：桌面右侧滑出，移动端底部抽屉（约 55vh）。
+ * 画板只画当前题的笔画；换题由 store 切 currentId，数据本身不销毁。
+ * 这里只负责外壳（位置、标题、关闭），工具条与画板各自从 store 取状态。
  */
 const props = defineProps<{
   open: boolean;
-  questionId: number;
+  /** 当前题序号（0 起），只用于标题 */
   index: number;
-  strokes: DraftStroke[];
-  canUndo: boolean;
 }>();
 
-const emit = defineEmits<{
-  close: [];
-  replace: [strokes: DraftStroke[]];
-  undo: [];
-  clear: [];
-}>();
+const { strokes, close } = useDraft();
 
 const panel = ref<HTMLElement | null>(null);
-const canvas = ref<HTMLCanvasElement | null>(null);
-const stage = ref<HTMLElement | null>(null);
-
-const { tool, drawing, down, move, finish, cancel } = useDraftCanvas({
-  canvas,
-  stage,
-  open: computed(() => props.open),
-  strokes: () => props.strokes,
-  commit: (next) => emit('replace', next),
-});
-
-const empty = computed(() => props.strokes.length === 0 && !drawing.value);
-
-function selectTool(next: DraftTool): void {
-  tool.value = next;
-}
-
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && props.open) emit('close');
-}
 
 watch(
   () => props.open,
@@ -52,16 +27,13 @@ watch(
     if (open) void nextTick(() => panel.value?.focus());
   },
 );
-
-onMounted(() => window.addEventListener('keydown', onKeydown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
   <Teleport to="body">
     <Transition name="draft">
-      <div v-if="open" class="draft" :data-strokes="strokes.length" :data-question-id="questionId">
-        <div class="draft__backdrop" @click="emit('close')" />
+      <div v-if="open" class="draft" data-draft-pad>
+        <div class="draft__backdrop" @click="close" />
 
         <aside ref="panel" class="draft__panel" role="dialog" aria-labelledby="quiz-draft-title" tabindex="-1">
           <header class="draft__head">
@@ -69,41 +41,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
               <span id="quiz-draft-title" class="draft__title">草稿</span>
               <span class="draft__meta">第 {{ index + 1 }} 题 · 仅本次会话</span>
             </div>
-            <button class="draft__close" type="button" aria-label="关闭草稿" @click="emit('close')">
+            <button class="draft__close" type="button" aria-label="关闭草稿" @click="close">
               <Icon name="close" :size="16" />
             </button>
           </header>
 
-          <QuizDraftToolbar
-            :key="questionId"
-            :tool="tool"
-            :can-undo="canUndo"
-            :can-clear="strokes.length > 0"
-            @select-tool="selectTool"
-            @undo="emit('undo')"
-            @clear="emit('clear')"
-          />
-
-          <div
-            ref="stage"
-            class="draft__stage"
-            :class="{ 'draft__stage--erase': tool === 'eraser' }"
-            role="application"
-            aria-label="草稿画板"
-            tabindex="0"
-          >
-            <canvas
-              ref="canvas"
-              class="draft__canvas"
-              @pointerdown="down"
-              @pointermove="move"
-              @pointerup="finish"
-              @pointercancel="cancel"
-            />
-            <p v-if="empty" class="draft__empty">在画板上手写演算</p>
+          <div class="draft__mode">
+            <QuizDraftModeSwitch />
           </div>
 
-          <p class="draft__hint">切换题目自动保留 · 刷新页面后清空</p>
+          <QuizDraftToolbar />
+
+          <QuizDraftSurface
+            variant="pad"
+            :label="`第 ${index + 1} 题草稿画板`"
+            hint="在画板上手写演算，或用直线／矩形／圆作图"
+          />
+
+          <p class="draft__hint">切换题目自动保留 · 刷新页面后清空（{{ strokes.length }} 笔）</p>
         </aside>
       </div>
     </Transition>
@@ -140,8 +95,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--mc-space-3);
-  padding: var(--mc-space-4) var(--mc-space-5);
-  border-bottom: 1px solid var(--mc-border);
+  padding: var(--mc-space-4) var(--mc-space-5) var(--mc-space-3);
 }
 .draft__heading {
   display: flex;
@@ -177,43 +131,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   background: var(--mc-bg-hover);
   color: var(--mc-text);
 }
-.draft__close:focus-visible,
-.draft__stage:focus-visible {
+.draft__close:focus-visible {
   outline: var(--mc-focus-ring-width) solid var(--mc-primary);
   outline-offset: var(--mc-focus-ring-offset);
 }
-.draft__stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  margin: 0 var(--mc-space-5) var(--mc-space-3);
-  border: 1px solid var(--mc-border-strong);
-  border-radius: var(--mc-radius-xs);
-  background: var(--mc-bg-elevated);
-  overflow: hidden;
-  touch-action: none;
-}
-.draft__canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-  cursor: crosshair;
-}
-.draft__stage--erase .draft__canvas {
-  cursor: cell;
-}
-.draft__empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0;
-  color: var(--mc-text-muted);
-  font-size: var(--mc-text-xs);
-  pointer-events: none;
-  user-select: none;
+.draft__mode {
+  padding: 0 var(--mc-space-5);
 }
 .draft__hint {
   margin: 0;
@@ -221,6 +144,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   color: var(--mc-text-muted);
   font-size: var(--mc-text-xs);
 }
+.draft__panel:focus-visible {
+  outline: none;
+}
+
 .draft-enter-active,
 .draft-leave-active {
   transition: opacity var(--mc-duration-slow) var(--mc-ease);
@@ -266,14 +193,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
     padding-bottom: env(safe-area-inset-bottom);
   }
   .draft__head {
-    padding: var(--mc-space-2) var(--mc-space-4) var(--mc-space-3);
+    padding: var(--mc-space-2) var(--mc-space-4) var(--mc-space-2);
   }
   .draft__close {
     width: var(--mc-touch-target-mobile);
     height: var(--mc-touch-target-mobile);
   }
-  .draft__stage {
-    margin: 0 var(--mc-space-4) var(--mc-space-2);
+  .draft__mode {
+    padding: 0 var(--mc-space-4) var(--mc-space-1);
   }
   .draft__hint {
     padding: 0 var(--mc-space-4) var(--mc-space-3);

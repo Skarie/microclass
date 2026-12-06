@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import {
+  clamp01,
+  hitStroke,
+  kindOf,
+  normalizedRect,
+  radiusPx,
+  segmentDistance,
+  type DraftBox,
+} from '../src/composables/draft-geometry';
+import type { DraftStroke } from '../src/composables/use-quiz-draft';
+
+/**
+ * 几何工具（直线 / 矩形 / 圆）的纯函数层：拖拽方向、半径换算、橡皮命中。
+ * 这些是画布上"看得见对不对"的地方，但逻辑本身不需要 canvas，所以在 node 里直接测。
+ */
+
+const BOX: DraftBox = { width: 200, height: 100 };
+
+const at = (x: number, y: number) => ({ x, y });
+
+describe('草稿几何：拖拽方向与换算', () => {
+  it('归一化点夹在 0~1（越界或 NaN 都退回边界）', () => {
+    expect(clamp01(-3)).toBe(0);
+    expect(clamp01(3)).toBe(1);
+    expect(clamp01(Number.NaN)).toBe(0);
+    expect(clamp01(0.42)).toBeCloseTo(0.42);
+  });
+
+  it('矩形：任意方向拖都得到非负宽高（右下 → 左上也不塌成 0）', () => {
+    const forward = normalizedRect(at(0.1, 0.2), at(0.5, 0.8));
+    const backward = normalizedRect(at(0.5, 0.8), at(0.1, 0.2));
+    expect(forward.x).toBeCloseTo(0.1);
+    expect(forward.y).toBeCloseTo(0.2);
+    expect(forward.w).toBeCloseTo(0.4);
+    expect(forward.h).toBeCloseTo(0.6);
+    expect(backward).toEqual(forward);
+  });
+
+  it('圆：半径按像素距离算，所以 200×100 画布上 x/y 缩放不一致也是正圆', () => {
+    // 终点在 x 上差 0.1 → 20px；y 上差 0.2 → 20px；两点像素距离 20√2，不是 0.1 的"椭圆半径"
+    expect(radiusPx(at(0.5, 0.5), at(0.6, 0.7), BOX)).toBeCloseTo(Math.hypot(20, 20), 5);
+    expect(radiusPx(at(0.5, 0.5), at(0.5, 0.5), BOX)).toBe(0);
+  });
+
+  it('点到线段的距离：端点外按端点算，线上为 0', () => {
+    expect(segmentDistance(5, 0, 0, 0, 10, 0)).toBeCloseTo(0);
+    expect(segmentDistance(5, 3, 0, 0, 10, 0)).toBeCloseTo(3);
+    expect(segmentDistance(-4, 0, 0, 0, 10, 0)).toBeCloseTo(4);
+    // 退化线段（起止重合）等价于点距
+    expect(segmentDistance(3, 4, 0, 0, 0, 0)).toBeCloseTo(5);
+  });
+});
+
+describe('草稿几何：橡皮命中', () => {
+  const box: DraftBox = { width: 100, height: 100 };
+
+  it('自由笔迹：轨迹附近命中、远处不命中', () => {
+    const stroke: DraftStroke = { points: [at(0.1, 0.1), at(0.9, 0.9)] };
+    expect(hitStroke(stroke, 50, 50, box, 12)).toBe(true);
+    expect(hitStroke(stroke, 50, 90, box, 12)).toBe(false);
+  });
+
+  it('直线：只认线段本身', () => {
+    const stroke: DraftStroke = { kind: 'line', points: [at(0, 0), at(1, 0)] };
+    expect(hitStroke(stroke, 50, 5, box, 12)).toBe(true);
+    expect(hitStroke(stroke, 50, 60, box, 12)).toBe(false);
+  });
+
+  it('矩形：按描边判定，内部空白擦不到', () => {
+    const stroke: DraftStroke = { kind: 'rect', points: [at(0.2, 0.2), at(0.8, 0.8)] };
+    expect(hitStroke(stroke, 20, 50, box, 12)).toBe(true); // 左边
+    expect(hitStroke(stroke, 50, 20, box, 12)).toBe(true); // 上边
+    expect(hitStroke(stroke, 50, 50, box, 12)).toBe(false); // 正中间
+  });
+
+  it('圆：按圆周判定，圆心擦不到', () => {
+    const stroke: DraftStroke = { kind: 'circle', points: [at(0.5, 0.5), at(0.8, 0.5)] };
+    expect(hitStroke(stroke, 80, 50, box, 12)).toBe(true); // 圆周上（半径 30px）
+    expect(hitStroke(stroke, 50, 50, box, 12)).toBe(false); // 圆心
+    expect(hitStroke(stroke, 0, 50, box, 12)).toBe(false); // 圆外远处
+  });
+
+  it('缺省 kind 的老数据按自由笔迹处理', () => {
+    expect(kindOf({ points: [at(0, 0)] })).toBe('free');
+    expect(kindOf({ kind: 'circle', points: [at(0, 0)] })).toBe('circle');
+  });
+});

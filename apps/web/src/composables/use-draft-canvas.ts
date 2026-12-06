@@ -1,88 +1,72 @@
-import { nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue';
-import type { DraftPoint, DraftStroke } from './use-quiz-draft';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
+import { hitStroke, type DraftBox } from './draft-geometry';
+import { ERASE_RADIUS, drawStroke, inkColor, readInkPalette } from './draft-render';
+import type { DraftInk, DraftPoint, DraftStroke, DraftTool } from './use-quiz-draft';
 
 /**
- * Canvas 2D 画板的指针交互：笔 / 橡皮（整条擦除）/ 撤销、窗口缩放重绘、高 DPI。
- * 坐标全部存归一化值，所以窗口变化后只要重绘就能保住已有笔画。
+ * Canvas 2D 画板的指针交互：自由笔 / 直线 / 矩形 / 圆（拖拽 + 实时预览）/ 橡皮（整条擦除）、
+ * 窗口缩放重绘、高 DPI。
+ *
+ * 坐标全部存归一化值，所以窗口变化、切白板放大后只要重绘就能保住已有笔画。
  * 笔画真源在 use-quiz-draft 的 Map 里，这里只负责"当前这一笔"的临时状态。
  */
-
-export type DraftTool = 'pen' | 'eraser';
 
 interface DraftCanvasOptions {
   canvas: Ref<HTMLCanvasElement | null>;
   stage: Ref<HTMLElement | null>;
-  open: Ref<boolean>;
   /** 读取当前题的笔画（父级 Map 的投影） */
   strokes: () => DraftStroke[];
+  /** 当前工具与墨色由上层 store 持有，切换后下一笔生效 */
+  tool: Ref<DraftTool>;
+  ink: Ref<DraftInk>;
   /** 一次操作结束：提交完整的新笔画数组 */
   commit: (next: DraftStroke[]) => void;
 }
 
-/** 墨迹粗细（CSS px）。 */
-const INK_WIDTH = 2;
-/** 橡皮命中半径（CSS px）：落在笔画附近即整条擦除。 */
-const ERASE_RADIUS = 12;
-/** 墨迹颜色跟随正文 token，深浅色主题都清晰。 */
-const INK_TOKEN = '--mc-text';
+/** 工具 → 笔画类型（pen 不在表里，走自由笔迹） */
+const SHAPE_OF: Partial<Record<DraftTool, DraftStroke['kind']>> = {
+  line: 'line',
+  rect: 'rect',
+  circle: 'circle',
+};
 
 export function useDraftCanvas(options: DraftCanvasOptions) {
-  const tool = ref<DraftTool>('pen');
   const drawing = ref(false);
   const erasing = ref(false);
-  const active = ref<DraftStroke | null>(null);
-  /** 本次橡皮拖动中命中的笔画（按对象引用），松手后一次性提交。 */
+  /** 正在拖的这一笔（自由笔迹会边拖边加点，几何图只更新第二个点） */
+  const preview = ref<DraftStroke | null>(null);
+  /** 本次橡皮拖动中命中的笔画（按对象引用），松手后一次性提交 */
   const erased = new Set<DraftStroke>();
   let observer: ResizeObserver | null = null;
 
-  function ink(): string {
-    return getComputedStyle(document.documentElement).getPropertyValue(INK_TOKEN).trim();
-  }
-
-  function drawStroke(ctx: CanvasRenderingContext2D, stroke: DraftStroke, width: number, height: number): void {
-    const first = stroke.points[0];
-    if (!first) return;
-    ctx.beginPath();
-    if (stroke.points.length === 1) {
-      ctx.arc(first.x * width, first.y * height, INK_WIDTH / 2, 0, Math.PI * 2);
-      ctx.fillStyle = ctx.strokeStyle;
-      ctx.fill();
-      return;
-    }
-    ctx.moveTo(first.x * width, first.y * height);
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const p = stroke.points[i];
-      if (p) ctx.lineTo(p.x * width, p.y * height);
-    }
-    ctx.stroke();
+  function box(): DraftBox | null {
+    const rect = options.canvas.value?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return null;
+    return { width: rect.width, height: rect.height };
   }
 
   function render(): void {
     const el = options.canvas.value;
     const ctx = el?.getContext('2d');
-    if (!el || !ctx) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
-    ctx.clearRect(0, 0, rect.width, rect.height);
-    ctx.strokeStyle = ink();
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = INK_WIDTH;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
+    const size = box();
+    if (!el || !ctx || !size) return;
+    ctx.clearRect(0, 0, size.width, size.height);
+    const palette = readInkPalette();
     for (const stroke of options.strokes()) {
-      if (!erased.has(stroke)) drawStroke(ctx, stroke, rect.width, rect.height);
+      if (erased.has(stroke)) continue;
+      drawStroke(ctx, stroke, size, inkColor(palette, stroke.ink));
     }
-    if (active.value && !erased.has(active.value)) drawStroke(ctx, active.value, rect.width, rect.height);
+    const active = preview.value;
+    if (active && !erased.has(active)) drawStroke(ctx, active, size, inkColor(palette, active.ink));
   }
 
   function resize(): void {
     const el = options.canvas.value;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return;
+    const size = box();
+    if (!el || !size) return;
     const ratio = Math.min(window.devicePixelRatio || 1, 3);
-    el.width = Math.round(rect.width * ratio);
-    el.height = Math.round(rect.height * ratio);
+    el.width = Math.round(size.width * ratio);
+    el.height = Math.round(size.height * ratio);
     const ctx = el.getContext('2d');
     if (!ctx) return;
     // 用设备像素放大位图，但绘制仍按 CSS px 记坐标，避免高分屏发虚
@@ -98,40 +82,15 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
   }
 
-  function hit(stroke: DraftStroke, px: number, py: number, width: number, height: number): boolean {
-    if (stroke.points.length === 0) return false;
-    const first = stroke.points[0];
-    if (!first) return false;
-    if (stroke.points.length === 1) {
-      return Math.hypot(px - first.x * width, py - first.y * height) <= ERASE_RADIUS;
-    }
-    for (let i = 1; i < stroke.points.length; i += 1) {
-      const a = stroke.points[i - 1];
-      const b = stroke.points[i];
-      if (!a || !b) continue;
-      const ax = a.x * width;
-      const ay = a.y * height;
-      const bx = b.x * width;
-      const by = b.y * height;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const length = dx * dx + dy * dy;
-      const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
-      if (Math.hypot(px - (ax + t * dx), py - (ay + t * dy)) <= ERASE_RADIUS) return true;
-    }
-    return false;
-  }
-
   function eraseAt(point: DraftPoint): void {
-    const el = options.canvas.value;
-    const ctx = el?.getContext('2d');
-    if (!el || !ctx) return;
-    const rect = el.getBoundingClientRect();
-    const px = point.x * rect.width;
-    const py = point.y * rect.height;
+    const size = box();
+    const ctx = options.canvas.value?.getContext('2d');
+    if (!size || !ctx) return;
+    const px = point.x * size.width;
+    const py = point.y * size.height;
     let changed = false;
     for (const stroke of options.strokes()) {
-      if (!erased.has(stroke) && hit(stroke, px, py, rect.width, rect.height)) {
+      if (!erased.has(stroke) && hitStroke(stroke, px, py, size, ERASE_RADIUS)) {
         erased.add(stroke);
         changed = true;
       }
@@ -147,12 +106,12 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     event.preventDefault();
     options.canvas.value?.setPointerCapture(event.pointerId);
     drawing.value = true;
-    if (tool.value === 'eraser') {
+    if (options.tool.value === 'eraser') {
       erasing.value = true;
       eraseAt(point);
       return;
     }
-    active.value = { points: [point] };
+    preview.value = { points: [point], kind: SHAPE_OF[options.tool.value] ?? 'free', ink: options.ink.value };
     render();
   }
 
@@ -164,11 +123,16 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
       eraseAt(point);
       return;
     }
-    const stroke = active.value;
+    const stroke = preview.value;
     if (!stroke) return;
-    const last = stroke.points[stroke.points.length - 1];
-    if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.0005) return;
-    stroke.points.push(point);
+    if (stroke.kind === 'free') {
+      const last = stroke.points[stroke.points.length - 1];
+      if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.0005) return;
+      stroke.points.push(point);
+    } else {
+      // 几何图形只用起止两点，拖动中不断替换终点 → 实时预览
+      stroke.points = [stroke.points[0] ?? point, point];
+    }
     render();
   }
 
@@ -185,9 +149,10 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
       if (changed) options.commit(next);
       return;
     }
-    const stroke = active.value;
-    active.value = null;
-    if (stroke) options.commit([...options.strokes(), { points: stroke.points.slice() }]);
+    const stroke = preview.value;
+    preview.value = null;
+    if (stroke) options.commit([...options.strokes(), { ...stroke, points: stroke.points.slice() }]);
+    else render();
   }
 
   function cancel(event: PointerEvent): void {
@@ -196,7 +161,7 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     drawing.value = false;
     erasing.value = false;
     erased.clear();
-    active.value = null;
+    preview.value = null;
     render();
   }
 
@@ -204,38 +169,29 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     drawing.value = false;
     erasing.value = false;
     erased.clear();
-    active.value = null;
+    preview.value = null;
   }
 
   watch(
-    () => options.open.value,
-    (open) => {
-      if (!open) {
-        observer?.disconnect();
-        observer = null;
-        reset();
-        return;
-      }
-      void nextTick(() => {
-        resize();
-        observer = new ResizeObserver(() => resize());
-        if (options.stage.value) observer.observe(options.stage.value);
-      });
+    () => options.strokes(),
+    () => {
+      render();
     },
   );
 
-  // 换题 / 撤销 / 清空都会替换笔画数组：重绘整块画板，旧内容自然消失
-  watch(
-    () => options.strokes(),
-    () => {
-      if (options.open.value) render();
-    },
-  );
+  // 画板挂载时取一次尺寸；之后交给 ResizeObserver（切白板、改窗口、题卡长高都走它）
+  onMounted(() => {
+    void nextTick(() => {
+      resize();
+      observer = new ResizeObserver(() => resize());
+      if (options.stage.value) observer.observe(options.stage.value);
+    });
+  });
 
   onBeforeUnmount(() => {
     observer?.disconnect();
     observer = null;
   });
 
-  return { tool, drawing, active, down, move, finish, cancel, reset, render, resize };
+  return { drawing, preview, down, move, finish, cancel, reset, render, resize };
 }

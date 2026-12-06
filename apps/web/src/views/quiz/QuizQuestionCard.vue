@@ -50,6 +50,8 @@ function onTextInput(event: Event): void {
   <article id="quiz-question" class="question mc-card" :class="{ 'question--revealed': Boolean(graded) }">
     <header class="question__head">
       <span class="question__index">{{ index + 1 }}</span>
+      <!-- 草稿入口紧贴题号：离题最近，不用去右上角找 -->
+      <slot name="draft" />
       <Tag tone="primary" size="sm">{{ typeLabel }}</Tag>
       <DifficultyBadge
         v-if="hasDifficulty"
@@ -77,7 +79,6 @@ function onTextInput(event: Event): void {
         <Icon name="helpCircle" :size="14" />
         {{ marked ? '已标记' : '标记疑问' }}
       </button>
-      <slot name="draft" />
     </header>
 
     <RichText class="question__stem" :text="q.stem" figure-images />

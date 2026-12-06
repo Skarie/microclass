@@ -1,31 +1,34 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import Icon from '@/components/Icon.vue';
+import { useDraft } from '@/composables/use-draft-context';
 
 /**
- * 草稿入口：桌面挂在题卡右上角（图标 + 文案），移动端变成右下悬浮按钮，
- * 固定在底部答题操作条上方，不遮挡题干与选项。
+ * 草稿入口：桌面挂在题号右侧，一枚小胶囊（离题最近、几乎不占视觉）；
+ * 移动端变成右下悬浮按钮，固定在底部操作条上方，不遮挡题干与选项。
+ * 入口状态与动作都来自草稿 store，所以侧边/批注两种模式共用同一个按钮。
+ *
+ * 暴露 focus()：草稿关闭后把焦点送回入口，键盘用户不会掉到 body 上。
  */
-defineProps<{
-  open: boolean;
-  /** 当前题已有笔画：按钮带一个小圆点，但不作为唯一信息载体 */
-  inked: boolean;
-}>();
+const { open, hasInk, toggle } = useDraft();
 
-const emit = defineEmits<{ toggle: [] }>();
+const button = ref<HTMLButtonElement | null>(null);
+defineExpose({ focus: (): void => button.value?.focus() });
 </script>
 
 <template>
   <button
+    ref="button"
     class="draft-toggle"
     :class="{ 'draft-toggle--on': open }"
     type="button"
     :aria-label="open ? '收起草稿' : '打开草稿'"
     :aria-pressed="open"
-    @click="emit('toggle')"
+    @click="toggle"
   >
-    <Icon name="pen-line" :size="15" />
+    <Icon name="pen-line" :size="14" />
     <span class="draft-toggle__text">草稿</span>
-    <span v-if="inked" class="draft-toggle__dot" aria-hidden="true" />
+    <span v-if="hasInk" class="draft-toggle__dot" aria-hidden="true" />
   </button>
 </template>
 
@@ -34,14 +37,15 @@ const emit = defineEmits<{ toggle: [] }>();
   display: inline-flex;
   align-items: center;
   gap: var(--mc-space-1);
-  min-height: 28px;
+  min-height: 24px;
   padding: 0 var(--mc-space-2);
   border: 1px solid var(--mc-border);
-  border-radius: var(--mc-radius-xs);
+  border-radius: var(--mc-radius-pill);
   background: transparent;
   color: var(--mc-text-muted);
   font: inherit;
   font-size: var(--mc-text-xs);
+  line-height: var(--mc-leading-tight);
   cursor: pointer;
   white-space: nowrap;
   transition: var(--mc-transition-colors);
@@ -49,9 +53,9 @@ const emit = defineEmits<{ toggle: [] }>();
 
 @media (hover: hover) and (pointer: fine) {
   .draft-toggle:hover {
-    border-color: var(--mc-border-strong);
-    background: var(--mc-bg-hover);
-    color: var(--mc-text-secondary);
+    border-color: var(--mc-primary-border);
+    background: var(--mc-primary-soft);
+    color: var(--mc-primary-fg);
   }
 }
 
@@ -85,6 +89,7 @@ const emit = defineEmits<{ toggle: [] }>();
     background: var(--mc-bg-elevated);
     box-shadow: var(--mc-shadow-md);
     color: var(--mc-text-secondary);
+    font-size: var(--mc-text-sm);
   }
 }
 </style>
