@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+### 2.4.6：刷题 / 考试页草稿板（每题独立、刷新即清空）（2026-12-06）
+
+**主题**：练习页与考试页新增「草稿板」——题卡右上角一键打开，随手演算，不用再找纸。每道题一份独立草稿，切题自动保留、切回来仍在；数据只存在 `QuizStage` 组件内存里，**刷新即清空**，不写 localStorage / sessionStorage / IndexedDB，也不上送服务端。
+
+**实现**
+
+- `useQuizDraft`（90 行）：`Map<题目 id, 笔画[]>` + 每题独立的 20 步撤销栈；`select` 只切当前题号，`replace` / `undo` / `clear` 只动当前题；空画板清空不产生撤销步；
+- `useDraftCanvas`（241 行）：Canvas 2D + Pointer Events；坐标归一化到 `[0,1]` 存储，`devicePixelRatio` 适配，窗口尺寸变化按新尺寸重绘不丢笔画，`touch-action: none` 防移动端滚动抢手势；
+- `QuizDraftPad.vue`（295 行）：桌面右侧滑出面板（`clamp(360px, 27vw, 420px)`，起于顶栏下方，避开题头与题干）；≤1023px 变 55vh 底部抽屉；`role=dialog` + `aria-labelledby`，Esc 关闭，打开时焦点进面板；
+- `QuizDraftToggle.vue`（90 行）：桌面挂在题卡右上角（「草稿」图标 + 文案），移动端变右下悬浮按钮（≥44px，固定在底部答题操作条上方、不压「下一题」）；已落笔时带小圆点，`aria-pressed` 表达开合；
+- `QuizDraftToolbar.vue`（166 行）：画笔（2px，`--mc-text` 墨色）/ 橡皮（整条擦除，不按像素擦）/ 撤销（最多 20 步）/ 清空（二次确认，清空后仍可撤销回来）；
+- 练习页 `QuizView` 与考试页 `ExamTakeView` 都传 `draft`，错题本不开启；草稿打开时键盘热键让位（`blocked: drawerOpen || draftOpen`），桌面端答题卡自动收起、移动端保留；
+- 新增 `eraser` / `undo` 图标；设计系统页图标集变高，同步更新明暗两套视觉基线。
+
+**边界**
+
+- 只做「本次会话内的演算纸」：不跨刷新、不跨设备，也不进错题本与解析；
+- 切题只切题号，不清笔画；关闭面板不清笔画；只有刷新 / 离开页面才清空；
+- 不做无限撤销：历史 20 步封顶，超出丢最早一帧（长演算不吃内存）。
+
+**测试**
+
+- 新增 `apps/web/test/quiz-draft.test.ts`（7 条）：切题独立、未选中不串题、撤销 / 清空可恢复、20 步上限、空题清空不产生撤销步、开关不清笔画、实现里不得出现本地存储 API；
+- 新增 `tests/e2e/draft.spec.ts`（3 条）：练习页真实落笔画两笔 → 改窗口尺寸笔画不丢 → 切题空 / 切回在 → 撤销到 0 → 橡皮整条擦除 → 清空二次确认并可撤销 → 刷新清空；考试页同一套画板 + Esc 关闭重开内容还在 + 刷新清空；移动端 390 悬浮入口 ≥44px、抽屉约 55vh、无横向溢出；
+- 基线：`vitest 1162 passed / 38 skipped`（2.4.5 为 1155 / 38，+7）；E2E **43 passed**（+3）；`typecheck` 0 error；`eslint` 0 error；`prettier`；`build`；size guard 通过。
+
 ### 2.4.5：修复 PG 下组卷选题树 facets 500（2026-11-28）
 
 **主题**：`GET /api/v1/exams/:id/facets?scope=course|all` 在 PG 上**必 500**，组卷向导第①步「选范围」不可用。根因是 SQL 不满足 PG 的 `GROUP BY` 严格性（SQLite 宽松，sqlite 用例与 E2E 都抓不到，只有真库会撞出来）。修掉这一条，并把全仓同类写法审计了一遍。
