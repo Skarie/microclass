@@ -4,6 +4,36 @@
 
 ## [Unreleased]
 
+### 草稿第七版：交卷存快照 / 结果页回看（2.4.7-draft7 预览）（2026-12-07）
+
+**主题**：草稿从「刷新即清」变成「交卷后可回看」——刷题与考试交卷时，把本次会话里**所有有笔画的题**存到服务端；结果页每题下方出现「查看草稿」，用同一个渲染器重绘笔画、文字与数学图形。学生本人可看，老师/管理员也能在学员答卷页看到学生的演算过程。**预览版本，不占正式版本号**。
+
+**实现**
+
+- 迁移 `0032_draft_snapshots.sql`（纯加法）：`draft_snapshots(id, kind, attempt_id, question_id, payload, size_bytes, created_at)`；`UNIQUE(kind, attempt_id, question_id)` + `(kind, attempt_id)` 索引；`kind` 限 `quiz` / `exam`（应用层校验，避免 SQLite 与 PG 生成器对 CHECK 的表达分叉）。`created_at` 是 TEXT（UTC），插入时用 `nowText(driver)` 由服务层赋值（PG `datetime('now')` 不可用），DDL 默认值仅作 SQLite 兜底。
+- 仓储 `draftSnapshotRepository.ts`：`ownerOf`（quiz 查 attempts、exam 查 exam_attempts）、`save`（同事务批量 `ON CONFLICT … DO UPDATE` 幂等覆盖）、`list`、`deleteByAttempt`；另导出 `purgeDraftSnapshotsForLesson(s)` / `purgeDraftSnapshotsForExam`。删课时 / 删考试时**先**按 attempts / exam_attempts 子查询清快照再删主表（快照无外键，不清理会留孤儿）。
+- API：`POST /api/v1/draft-snapshots` body `{kind, attemptId, items:[{questionId, strokes, board?, math?, size?}]}`——仅作答记录本人可写（老师也不能替学生写）；`items ≤ 200`、单题 payload ≤ 256KB、整批 ≤ 2MB；`attemptId/questionId` 正整数、`kind` 枚举、`questionId` 不重复；upsert 覆盖。`GET /api/v1/draft-snapshots?kind=quiz&attemptId=123` → `{items:[{questionId, strokes, board?, math?, size?, createdAt}]}`——本人可读，教师/管理员可读任意并写 `draft_snapshot.read` 审计；学员读他人 403、attempt 不存在 404、kind 非法 400。不提供删除接口。
+- 前端采集：`api/draft.ts` + `use-draft-snapshot.ts` + `draft-snapshot-collect.ts`。只采集有笔画的题（空题不发请求），随身带白板标记、采集时画布尺寸与数学视图（坐标系/函数表达式/参数，函数回看时重新解析，不传 AST）；刷题在 `QuizView` 交卷成功后、考试在 `use-exam-take` 交卷成功后（含倒计时自动交卷）保存；失败只 toast「草稿未能保存」，不阻断交卷。**不写 localStorage / sessionStorage / IndexedDB**，提交前草稿仍只活在内存。
+- 结果页：`QuizView` 当前题卡下方、`ExamResultView` 每题下方按快照显示「查看草稿」；`QuizDraftSnapshot.vue` 用 `draft-scene` 重放笔画/文字/几何，数学层从快照重建，按采集宽高比等比适配弹窗（不变形），白板铺白纸、透明批注层保持透明底，无指针编辑，Esc / 关闭退出。exam 结果页拆出 `views/exam-result/{ExamResultQuestion,ExamResultOptions,ExamResultAnswer}.vue` 与 `exam-result-format.ts`，`ExamResultView` 从 508 行降到 328 行。
+- 教师视角：`GET /exams/:id/result?userId=<学员 id>`（教师/管理员；学员传他人 403），响应带回 `student`；成绩单每行新增「查看答卷」链接，学员答卷页同样显示「查看草稿」。
+- 边界：只存当前会话采集到的笔画（题图移动、缩放/平移等视图状态不入快照）；函数图像保留表达式与参数、重新解析后重绘；不提供快照删除/编辑接口；`created_at` 为 UTC 文本。
+
+**测试与门禁**
+
+- 单测：`vitest 1282 passed / 38 skipped`（基线 1262 + **20**）——`draft-snapshots.test.ts` 14 条（本人写读、他人写 403、老师/管理员读 200、学员读他人 403、老师 `?userId` 看答卷、`attempt` 不存在 404、`kind` 非法 400、`questionId/attemptId` 非法、items 201 上限、单题 256KB、整批 2MB、upsert 覆盖、删考试/删课时清理）；`draft-snapshot-collect.test.ts` 6 条（空题过滤、白板/数学/尺寸、函数只序列化可重建字段、等比适配、store 采集、无草稿不发请求）。
+- E2E：**69 passed**（基线 67 + **2**，`draft-v7.spec.ts`）——刷题画草稿→交卷→服务端确实有快照→结果页弹窗笔画可见→Esc 关闭；考试画草稿→交卷→学员结果页可见→管理员 `?userId` 学员答卷页可见并重绘。
+- 门禁：`prettier --check .` / `eslint .` 0 error（4 条历史 warning）/ `npm run typecheck` / `npm run build` / `node tools/check-file-size.mjs`（694 文件、19 项技术债）全通过；Impeccable detector `[]`；`design_review` 严重/高项逐条核对（触控 44px、图标按钮标签、深色模式、弹窗焦点/Esc）。
+
+**预览部署**
+
+- 镜像 `microclass:2.4.7-draft7`（sha `d3b91647087a`，901 MB；镜像创建 **2026-12-07 03:32:53**；运行时 `MC_VERSION=2.4.7`，版本接口仍 2.4.7）；`.image-tag=2.4.7-draft7`；override `/tmp/compose-2.4.7-draft7.override.yml`；正式 `microclass:2.4.7`（`c68231760564`）与 draft6（`00da03cbd16e`）/ draft5 / draft4 / draft3 / 2.4.6 / 2.4.5 / 2.4.4 全部保留。
+- 迁移：先 `apply-migration-0032.sh` 在 PG 建表 + 唯一键/索引 + `schema_migrations 0032`（checksum `d2d6ad8f1b84…`）；SQLite 侧随容器启动迁移。部署后复核 PG `32|0032`、容器内 SQLite `schema_migrations {c:32,v:'0032'}`。
+- 部署（维护锁）：force-recreate 后 readyz 第 **12 秒** 200；容器 `microclass:2.4.7-draft7 | running | healthy`；`MC_VERSION=2.4.7`、`MC_DB=pg`、readyz `{"status":"ready","db":"ok","driver":"pg"}`、healthz 200、version 2.4.7；dist 内可检索到「查看草稿」「草稿未能保存」「只读回看」；`GET /draft-snapshots` 未登录 401。
+- 生产预览实测（`prod-verify-v7.mjs`，**9/9 PASS**）：version 2.4.7；readyz pg；学员上报 100% 观看解锁；刷题交卷后服务端 1 份快照、弹窗重绘笔画 **1386 px**；考试交卷后 1 份快照、学员结果页弹窗 **1386 px**；老师 `?userId` 学员答卷页弹窗 **1386 px**；390 老师视角弹窗笔画可见。验证用临时课程/考试/学员已清理，`draft_snapshots` 复核 0 行。
+- 截图：`build/draft-v7/1440-quiz-result-draft-button.png`、`1440-quiz-draft-modal.png`、`1440-teacher-student-result.png`、`1440-teacher-draft-modal.png`、`390-quiz-result-draft-button.png`、`390-quiz-draft-modal.png`、`390-teacher-student-result.png`、`390-teacher-draft-modal.png`；生产实测截图 `prod-draft7-1440-quiz-modal.png`、`prod-draft7-1440-teacher-result.png`、`prod-draft7-1440-teacher-modal.png`、`prod-draft7-390-teacher-result.png`、`prod-draft7-390-teacher-modal.png`。
+- 回滚演练（全程维护锁）：`draft7 → draft6 → draft7 → 正式 2.4.7 → draft7`，每步 readyz/version 复核；最终 `.image-tag=2.4.7-draft7`、容器 `healthy`、维护锁已删。脚本保留并 `bash -n` 检查通过：`deploy-draft7.sh`、`rollback-draft7.sh`（回 draft6）、`rollback-draft7-formal.sh`（回正式 2.4.7）、`nas-rollback-drill-v7.sh`、`nas-verify-v7.sh`、`apply-migration-0032.sh`。
+- 用户预览入口：刷题/考试交卷后，结果页每题下方「查看草稿」；老师从「考试管理 → 成绩单 → 查看答卷」进入学员答卷页同样可看。`http://192.168.1.10:8091/lessons/2147/quiz`。
+
 ### 草稿第六版：数学画板（坐标系 / 函数图像 / 几何构造）（2.4.7-draft6 预览）（2026-12-07）
 
 **主题**：把草稿从「能写能画」推到「能算能画」——新增与自由批注共用同一块画布、同一套撤销栈的数学画板：坐标系网格与刻度、最多 5 条函数图像、圆 / SSS / SAS / 正多边形几何构造，导出 PNG 时可选是否带上坐标系。**预览版本，不占正式版本号**。
