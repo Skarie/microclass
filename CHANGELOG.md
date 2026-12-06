@@ -35,9 +35,11 @@
 
 **预览部署**
 
-- 镜像 `microclass:2.4.7-draft3`（运行时 `MC_VERSION=2.4.7`，版本接口不变）；`.image-tag=2.4.7-draft3`；保留 `microclass:2.4.7` 回滚；
-- 维护锁 `.maintenance` 在部署前打开、验证通过后删除；回滚：`bash rollback-draft3.sh`（`.image-tag=2.4.7` + `MC_VERSION=2.4.7` + `redeploy.sh`）；
-- 用户预览入口：刷题页题号旁「草稿」→ 全屏批注层；`http://192.168.1.10:8091/lessons/38/quiz`。
+- 镜像 `microclass:2.4.7-draft3`（sha `dbc103707802`，901 MB；运行时 `MC_VERSION=2.4.7`，版本接口不变）；`.image-tag=2.4.7-draft3`；保留 `microclass:2.4.7`（`c68231760564`）/ 2.4.6 / 2.4.5 / 2.4.4 回滚；
+- 2026-12-07 **00:26:34** 部署（维护锁；force-recreate **5 s**，readyz 第 **2 秒**）；NAS 验证 **13/13 PASS**（含 `readyz` driver=pg、容器 `MC_VERSION=2.4.7`、批注层 `data-draft-overlay/data-draft-canvas` 在 dist、入口 chunk 200、近 10 分钟 5xx=0）；**00:27 删锁**；
+- 生产 Playwright 实测（管理员 → `/lessons/38/quiz`）：画布 `x=0 y=56` 铺满 1440×844、题干外空白 `x=85`（题卡左缘 170）落笔 1 条 + 题干 1 条、3/3 选项与交卷禁用、退出后 3/3 恢复且焦点回入口、白板 `rgb(255,255,255)` 全屏、390 无横向溢出且退出 **76×44**；截图 `build/draft-v3/prod-*.png`；
+- **首次 00:21:39 部署失败**：Windows 打的源码包把 `db/migrations` 打成 700，容器以 `1000:1000` 启动时 `EACCES` 重启；**立即回滚 2.4.7**（00:22 起 readyz 200），补运行时 `chmod -R a+rX /app/db /app/apps /app/ops/scripts`（commit `8b08199`）后重建部署成功；
+- 回滚：`bash rollback-draft3.sh`（`.image-tag=2.4.7` + `MC_VERSION=2.4.7` + `redeploy.sh`）；用户预览入口：刷题页题号旁「草稿」→ 全屏批注层；`http://192.168.1.10:8091/lessons/38/quiz`。
 
 ### 2.4.7：草稿第二版（原题批注层 / 几何工具 / 四色 / 撤销重做 / 全屏白板）（2026-12-06）
 
