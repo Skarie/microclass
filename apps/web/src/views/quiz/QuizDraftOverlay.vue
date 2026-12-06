@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import QuizDraftMathPanel from './QuizDraftMathPanel.vue';
 import QuizDraftTextInput from './QuizDraftTextInput.vue';
 import QuizDraftToolbar from './QuizDraftToolbar.vue';
 import { useDraft } from '@/composables/use-draft-context';
 import { useDraftCanvas } from '@/composables/use-draft-canvas';
+import { useDraftMathCanvas } from '@/composables/use-draft-math-canvas';
+import { useDraftMathScene } from '@/composables/use-draft-math-scene';
+import { useDraftMathStore } from '@/composables/use-draft-math-context';
 import { clearDraftNotice } from '@/composables/draft-notice';
 import type { DraftTool } from '@/composables/use-quiz-draft';
 
@@ -19,8 +23,7 @@ import type { DraftTool } from '@/composables/use-quiz-draft';
  * 文字：点画布后就地弹出输入框（Enter/点空白确认，Esc 取消）；已有文字可拖动、
  * 方向键微调、Delete 删除，全部进同一条撤销栈。
  *
- * 键盘：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、Esc 逐层收口（取消文字 → 取消曲线 → 退出）、
- * Enter 完成曲线、B/T/E/L/R/C/M 切工具。进入批注时页面滚动锁住，退出 / 路由离开时还原。
+ * 键盘：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、Esc 逐层收口、Enter 完成曲线、B/T/E/L/R/C/M 切工具。
  */
 const props = defineProps<{ index: number }>();
 
@@ -49,16 +52,32 @@ const {
 const stage = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 
-const { down, move, finish, cancel, leave, render, text, gesture } = useDraftCanvas({ canvas, stage, store });
+const math = useDraftMathStore();
+const mathCanvas = useDraftMathCanvas({ canvas, math });
+const mathScene = useDraftMathScene(canvas, math);
+
+const { down, move, finish, cancel, leave, render, text, gesture } = useDraftCanvas({
+  canvas,
+  stage,
+  store,
+  mathDown: mathCanvas.down,
+  mathMove: mathCanvas.move,
+  mathFinish: mathCanvas.finish,
+  mathScene: () => mathScene.value,
+});
 const editing = text.editing;
 const selectedText = text.selected;
 const panMode = gesture.panMode;
 
 const layerLabel = computed(() => `第 ${props.index + 1} 题全屏批注层`);
+const mathLabel = computed(() => {
+  if (math.mode.value !== 'math') return '';
+  return `，数学画板：坐标系${math.axes.value.enabled ? '开启' : '关闭'}，${math.plottedCount.value} 条函数，${math.shapeCount.value} 个图形`;
+});
 const canvasLabel = computed(() => {
   const curve = curvePending.value ? `，曲线进行中 ${curvePoints.value.length} 点` : '';
   const textHint = selectedText.value ? '，已选中文字' : '';
-  return `第 ${props.index + 1} 题批注画布，共 ${strokes.value.length} 笔，缩放 ${Math.round(zoom.value * 100)}%${curve}${textHint}`;
+  return `第 ${props.index + 1} 题批注画布，共 ${strokes.value.length} 笔，缩放 ${Math.round(zoom.value * 100)}%${curve}${textHint}${mathLabel.value}`;
 });
 
 const SHORTCUT: Partial<Record<string, DraftTool>> = {
@@ -100,10 +119,22 @@ function onKeydown(event: KeyboardEvent): void {
   if (isTypingTarget(event.target)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    // 逐层收口：先取消文字选中（输入框自己处理输入态），再取消曲线，最后退出
+    // 逐层收口：数学选中 → 待定圆心 → 数学面板 → 文字选中 → 曲线 → 退出
+    if (math.mode.value === 'math') {
+      if (math.selected.value) math.clearSelection();
+      else if (math.pendingCenter.value) math.clearPendingCircle();
+      else if (math.panelOpen.value) math.panelOpen.value = false;
+      else close();
+      return;
+    }
     if (selectedText.value) text.clearSelection();
     else if (curvePending.value) cancelCurve();
     else close();
+    return;
+  }
+  if (math.mode.value === 'math' && (event.key === 'Delete' || event.key === 'Backspace') && math.selected.value) {
+    event.preventDefault();
+    math.deleteSelected();
     return;
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && selectedText.value) {
@@ -126,6 +157,7 @@ function onKeydown(event: KeyboardEvent): void {
     return;
   }
   if (mod || event.altKey || event.ctrlKey) return;
+  if (math.mode.value === 'math') return;
   const next = SHORTCUT[key];
   if (!next) return;
   event.preventDefault();
@@ -144,6 +176,8 @@ onBeforeUnmount(() => {
   document.body.style.overflow = previousOverflow;
   // 画布卸载时把未完成曲线与提示收掉，下次打开不该接上一次的半条线/旧 toast
   cancelCurve();
+  math.resetInteraction();
+  math.setMode('annotate');
   clearDraftNotice();
 });
 
@@ -183,6 +217,10 @@ watch(board, () => render(), { flush: 'post' });
         :data-zoom="Math.round(zoom * 100)"
         :data-grid="grid ? 'true' : 'false'"
         :data-selected-text="selectedText ? 'true' : 'false'"
+        :data-math-mode="math.mode.value"
+        :data-math-axes="math.axes.value.enabled ? 'true' : 'false'"
+        :data-math-plotted="math.plottedCount.value"
+        :data-math-shapes="math.shapeCount.value"
         role="img"
         :aria-label="canvasLabel"
         @pointerdown="down"
@@ -204,11 +242,11 @@ watch(board, () => render(), { flush: 'post' });
 
   <Teleport to="body">
     <QuizDraftToolbar />
+    <QuizDraftMathPanel v-if="math.mode.value === 'math'" />
   </Teleport>
 </template>
 
 <style scoped>
-/* 画布层：从顶栏下沿铺到屏幕底部；透明时题目/选项/答题卡都在墨迹下面 */
 .draft-layer {
   position: fixed;
   top: var(--mc-topbar-height);
@@ -221,7 +259,6 @@ watch(board, () => render(), { flush: 'post' });
   user-select: none;
 }
 
-/* 白板：同一块画布换不透明纸面，并盖住顶栏，仍是全屏 */
 .draft-layer--board {
   top: 0;
   background: var(--mc-paper-bg);

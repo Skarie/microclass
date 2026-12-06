@@ -2,6 +2,8 @@ import { textBoundsPx, type DraftBox } from './draft-geometry';
 import { drawAnchors, drawStroke, inkColor, type InkPalette } from './draft-render';
 import type { DraftInk, DraftPoint, DraftStroke } from './use-quiz-draft';
 import type { DraftView } from './draft-view';
+import { drawMathBoard } from '../views/quiz/draft-math/math-render';
+import type { MathScene } from '../views/quiz/draft-math/types';
 
 /**
  * 一帧画面的合成：网格纸面 → 已落笔画 → 正在拖的预览 → 未完成曲线 → 选中框。
@@ -37,6 +39,8 @@ export interface DraftScene {
   curveWidth?: number;
   /** 文字选中框 */
   selected?: DraftStroke | null;
+  /** 数学画板层：坐标系 / 函数 / 几何，画在普通笔画下面 */
+  math?: MathScene | null;
 }
 
 /** 24px 方格纸：画在笔画下面；导出不调用它，所以网格永远不会进 PNG */
@@ -74,11 +78,13 @@ function drawSelection(ctx: CanvasRenderingContext2D, stroke: DraftStroke, box: 
 export function renderScene(ctx: CanvasRenderingContext2D, scene: DraftScene): void {
   const { size, view, palette } = scene;
   ctx.clearRect(0, 0, size.width, size.height);
+  // 数学层按屏幕坐标绘制（自己处理缩放/平移），必须在 save/scale 之前画
+  if (scene.math) drawMathBoard(ctx, size, view, scene.math);
   ctx.save();
   ctx.translate(view.panX, view.panY);
   ctx.scale(view.zoom, view.zoom);
 
-  if (scene.board && scene.grid) drawGrid(ctx, size, scene.gridColor);
+  if (scene.board && scene.grid && !scene.math?.axes.enabled) drawGrid(ctx, size, scene.gridColor);
 
   for (const stroke of scene.strokes) {
     if (scene.erased?.has(stroke)) continue;

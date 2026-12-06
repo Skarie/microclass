@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import { useDraft } from '@/composables/use-draft-context';
+import { useDraftMathStore } from '@/composables/use-draft-math-context';
 import { useDraftExport } from '@/composables/use-draft-export';
 import type { IconName } from '@/components/icons';
 
@@ -15,7 +16,10 @@ import type { IconName } from '@/components/icons';
  * aria-pressed 只给白板与网格（开关），其余是即时动作。
  */
 const { board, grid, canUndo, canRedo, hasInk, currentId, toggleBoard, toggleGrid, undo, redo, clear } = useDraft();
-const { exporting, exportPng } = useDraftExport();
+const { exporting, canExport, exportPng } = useDraftExport();
+const math = useDraftMathStore();
+/** 数学模式自带坐标网格，白板方格按钮收起，给移动端工具条省一行 */
+const annotate = computed(() => math.mode.value === 'annotate');
 
 const armed = ref(false);
 let timer: number | undefined;
@@ -97,7 +101,7 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
       <span class="draft-actions__label">白板</span>
     </button>
     <button
-      v-if="board"
+      v-if="board && annotate"
       class="mc-btn mc-btn--ghost mc-btn--sm draft-actions__btn"
       type="button"
       aria-label="白板网格"
@@ -112,8 +116,8 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
       class="mc-btn mc-btn--ghost mc-btn--sm draft-actions__btn"
       type="button"
       aria-label="导出 PNG"
-      title="导出当前题草稿为 PNG（网格不导出）"
-      :disabled="!hasInk || exporting"
+      title="导出当前题草稿为 PNG（开启坐标系时一并导出函数与几何）"
+      :disabled="!canExport || exporting"
       @click="exportPng"
     >
       <Icon class="draft-actions__glyph" name="download" :size="14" />

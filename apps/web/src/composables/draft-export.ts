@@ -1,6 +1,9 @@
 import type { DraftBox } from './draft-geometry';
 import { drawStroke, inkColor, type InkPalette } from './draft-render';
 import type { DraftStroke } from './use-quiz-draft';
+import { IDENTITY_VIEW } from './draft-view';
+import { drawMathBoard } from '../views/quiz/draft-math/math-render';
+import type { MathScene } from '../views/quiz/draft-math/types';
 
 /**
  * 草稿导出 PNG：把当前题的笔画与文字合成到一张离屏画布。
@@ -37,7 +40,7 @@ export function exportSize(box: DraftBox, ratio = EXPORT_PIXEL_RATIO): { width: 
 export function composeDraftCanvas(
   strokes: DraftStroke[],
   box: DraftBox,
-  options: { palette: InkPalette; board: boolean; paper: string; ratio?: number },
+  options: { palette: InkPalette; board: boolean; paper: string; ratio?: number; math?: MathScene | null },
 ): HTMLCanvasElement {
   const size = exportSize(box, options.ratio ?? EXPORT_PIXEL_RATIO);
   const content = document.createElement('canvas');
@@ -47,6 +50,8 @@ export function composeDraftCanvas(
   if (!ctx) throw new Error('浏览器不支持 2D 画布，无法导出');
   const scale = size.width / Math.max(1, box.width);
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  // 坐标系/函数/几何在普通笔画下面；导出固定 1×，所见即所得的是「整页数学画板」
+  if (options.math) drawMathBoard(ctx, box, IDENTITY_VIEW, options.math);
   for (const stroke of strokes) drawStroke(ctx, stroke, box, inkColor(options.palette, stroke.ink));
 
   const output = document.createElement('canvas');

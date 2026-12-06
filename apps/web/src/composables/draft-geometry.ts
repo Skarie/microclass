@@ -192,6 +192,8 @@ export function hitStroke(stroke: DraftStroke, px: number, py: number, box: Draf
   const kind = kindOf(stroke);
   const start = stroke.points[0];
   const end = stroke.points[stroke.points.length - 1];
+  // 数学几何自己按坐标系选中/删除，不参与橡皮命中
+  if (kind.startsWith('math-')) return false;
   if (kind === 'erase') return false;
   if (kind === 'text') return hitText(stroke, px, py, box);
   if (kind === 'free') return hitPolyline(stroke.points, px, py, box, radius);

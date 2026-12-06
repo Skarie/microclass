@@ -8,6 +8,8 @@ import QuizDraftToggle from './QuizDraftToggle.vue';
 import QuizQuestionCard from './QuizQuestionCard.vue';
 import { useQuizDraft } from '@/composables/use-quiz-draft';
 import { provideDraft } from '@/composables/use-draft-context';
+import { provideDraftMath } from '@/composables/use-draft-math-context';
+import { useDraftMath } from '@/composables/use-draft-math';
 import { useQuizHotkeys } from '@/composables/use-quiz-hotkeys';
 import type { QuizFlowState } from '@/composables/use-quiz-flow';
 
@@ -58,7 +60,10 @@ const currentMarked = computed(() => (current.value ? props.flow.isMarked(curren
 const currentGraded = computed(() => (current.value ? props.flow.gradedOf(current.value.id) : null));
 
 /* 草稿状态：本组件提供，批注层 / 入口胶囊各自 inject（同一批 ref） */
-const { open: draftOpen, select: selectDraft } = provideDraft(useQuizDraft());
+const draftStore = provideDraft(useQuizDraft());
+const { open: draftOpen, select: selectDraft } = draftStore;
+/* 数学画板与草稿共享 strokes：几何对象就是 kind=math-* 的笔画 */
+provideDraftMath(useDraftMath(draftStore));
 
 /** 批注中题卡整体禁用：画布挡住指针 + disabled 挡住 Tab，双保险 */
 const cardDisabled = computed(() => Boolean(currentGraded.value) || draftOpen.value);

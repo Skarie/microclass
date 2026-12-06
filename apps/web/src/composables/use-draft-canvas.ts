@@ -8,6 +8,7 @@ import { useDraftGesture } from './use-draft-gesture';
 import { useDraftText } from './use-draft-text';
 import type { DraftPoint, DraftStroke, DraftTool } from './use-quiz-draft';
 import type { DraftStore } from './use-draft-context';
+import type { MathScene } from '../views/quiz/draft-math/types';
 
 /**
  * Canvas 2D 画板的指针交互：自由笔 / 直线 / 矩形 / 圆 / 曲线 / 橡皮（整笔、局部）、
@@ -15,15 +16,18 @@ import type { DraftStore } from './use-draft-context';
  *
  * 坐标全部存归一化值（相对未缩放画布），渲染时先套视图变换；落笔时按逆变换映射，
  * 所以缩放、平移、切白板、改窗口大小都不会让笔迹跑位。
- *
- * 这一层只做「调度」：曲线在 `use-draft-curve`、手势在 `use-draft-gesture`、
- * 文字在 `use-draft-text`，各自独立可测，主画布保持在一屏能读完的长度。
+ * 这一层只做「调度」：曲线 / 手势 / 文字 / 数学画板各在独立 composable 里。
  */
 
 interface DraftCanvasOptions {
   canvas: Ref<HTMLCanvasElement | null>;
   stage: Ref<HTMLElement | null>;
   store: DraftStore;
+  /** 数学画板：进入数学模式后接管指针，并给渲染层提供场景快照 */
+  mathDown?: (event: PointerEvent) => boolean;
+  mathMove?: (event: PointerEvent) => boolean;
+  mathFinish?: (event: PointerEvent) => boolean;
+  mathScene?: () => MathScene | null;
 }
 
 /** 拖拽类工具 → 笔画类型（pen 走自由笔迹；curve / eraser / text 单独处理） */
@@ -32,13 +36,9 @@ const SHAPE_OF: Partial<Record<DraftTool, DraftStroke['kind']>> = { line: 'line'
 export function useDraftCanvas(options: DraftCanvasOptions) {
   const { store } = options;
   const drawing = ref(false);
-  /** 整笔擦除中（按命中删整条）；局部擦除走 erasePreview */
   const wholeErase = ref(false);
-  /** 正在拖的这一笔：自由笔边拖边加点，几何图只更新第二个点 */
   const preview = ref<DraftStroke | null>(null);
-  /** 局部擦除的临时轨迹：松手后作为 kind=erase 的笔画提交 */
   const erasePreview = ref<DraftStroke | null>(null);
-  /** 本次整笔擦命中的笔画（按对象引用），松手后一次性提交 */
   const erased = new Set<DraftStroke>();
 
   function box(): DraftBox | null {
@@ -71,6 +71,7 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
       curveInk: store.ink.value,
       curveWidth: store.inkWidth.value,
       selected: text.selected.value,
+      math: options.mathScene?.() ?? null,
     });
   }
 
@@ -83,7 +84,6 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     el.height = Math.round(size.height * ratio);
     const ctx = el.getContext('2d');
     if (!ctx) return;
-    // 用设备像素放大位图，但绘制仍按 CSS px 记坐标，避免高分屏发虚
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     render();
   }
@@ -126,23 +126,25 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
   const gesture = useDraftGesture({ canvas: options.canvas, store, onInterrupt: cancelStroke });
 
   function down(event: PointerEvent): void {
-    // 手势优先：双指 / 空格拖 / 中键拖会打断刚开始的笔画
     if (gesture.begin(event)) {
       if (drawing.value) cancelStroke();
       return;
     }
     if (drawing.value) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    // 数学模式先接管：选几何对象 / 定圆心，画布不落墨
+    if (options.mathDown?.(event)) {
+      event.preventDefault();
+      return;
+    }
     const point = pointOf(event);
     if (!point) return;
     if (text.down(event, point)) {
-      // 文字输入框在 pointerdown 的微任务里挂载并聚焦；必须阻止浏览器默认的
-      // 「聚焦到 tabindex=0 的画布层」，否则输入框刚聚焦就被 stage 抢走（表现为闪一下消失）
+      // 输入框在 pointerdown 的微任务里挂载；必须阻止画布层抢焦点，否则输入框会闪一下消失
       event.preventDefault();
       return;
     }
     const tool = store.tool.value;
-    // 移动题图：画布不落笔，图片拖动由 QuizDraftImageMover 在画布上做命中转发
     if (tool === 'move') return;
     event.preventDefault();
     if (tool === 'curve') {
@@ -172,11 +174,11 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
 
   function move(event: PointerEvent): void {
     if (gesture.move(event)) return;
+    if (options.mathMove?.(event)) return;
     const point = pointOf(event);
     if (!point) return;
     if (text.move(event, point)) return;
     if (!drawing.value) {
-      // 曲线没按住也在预览：指针移到哪，最后一段就跟到哪
       if (store.tool.value === 'curve' && store.curvePoints.value.length > 0) curve.hoverAt(point);
       return;
     }
@@ -197,7 +199,6 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     const last = stroke.points[stroke.points.length - 1];
     if (last && Math.hypot(point.x - last.x, point.y - last.y) < 0.0005) return;
     if (stroke.kind === 'free') stroke.points.push(point);
-    // 几何图形只用起止两点，拖动中不断替换终点 → 实时预览
     else stroke.points = [stroke.points[0] ?? point, point];
     render();
   }
@@ -209,6 +210,10 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
 
   function finish(event?: PointerEvent): void {
     if (event && gesture.end(event)) {
+      release(event);
+      return;
+    }
+    if (event && options.mathFinish?.(event)) {
       release(event);
       return;
     }
@@ -262,13 +267,18 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     gesture.cancel();
   }
 
-  // 笔画、视图、纸面、网格、文字选中都是「只影响画面」的状态：一变就重画
   watch(
-    () => [store.strokes.value, store.view.value, store.board.value, store.grid.value, text.selected.value],
+    () => [
+      store.strokes.value,
+      store.view.value,
+      store.board.value,
+      store.grid.value,
+      text.selected.value,
+      options.mathScene?.(),
+    ],
     () => render(),
   );
 
-  // 画板挂载时取一次尺寸；之后交给 ResizeObserver（切白板、改窗口、题卡长高都走它）
   onMounted(() => {
     void nextTick(() => {
       resize();

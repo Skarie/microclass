@@ -5,25 +5,27 @@ import QuizDraftActions from './QuizDraftActions.vue';
 import QuizDraftEraserModes from './QuizDraftEraserModes.vue';
 import QuizDraftFontSizes from './QuizDraftFontSizes.vue';
 import QuizDraftHead from './QuizDraftHead.vue';
+import QuizDraftModes from './QuizDraftModes.vue';
 import QuizDraftPalette from './QuizDraftPalette.vue';
 import QuizDraftToast from './QuizDraftToast.vue';
 import QuizDraftTools from './QuizDraftTools.vue';
 import QuizDraftWidths from './QuizDraftWidths.vue';
 import QuizDraftZoom from './QuizDraftZoom.vue';
 import { useDraft } from '@/composables/use-draft-context';
+import { useDraftMathStore } from '@/composables/use-draft-math-context';
 
 /**
  * 批注工具条：一条浮在画布顶部的面板，主文件只负责「怎么排」。
  *
- * 第五版在第四版基础上多出文字字号、缩放组、网格开关与导出：
- * 桌面仍是一行（提示 / 8 工具 / 字号或笔宽 / 四色 / 动作 / 缩放 / 退出），
- * ≤1023px 折成「8 个 44px 工具一行 + 规则行自动换行」，390 宽不横向溢出。
- * 曲线进行中时，提示区换成「已放 N 个点 + 完成 / 取消」（移动端没有 Enter）。
+ * 第六版增加「批注 / 数学」模式切换：数学模式收起画笔工具，只留模式、动作、缩放与退出，
+ * 参数都在右侧（移动端底部）的数学面板里，避免工具条在 390 宽叠成三行。
  */
 const { tool, board, close } = useDraft();
+const math = useDraftMathStore();
 
 /** 笔宽只对画线工具有意义；文字占同一位置显示字号 */
 const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includes(tool.value));
+const annotate = computed(() => math.mode.value === 'annotate');
 </script>
 
 <template>
@@ -31,25 +33,33 @@ const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includ
     class="draft-bar"
     :class="{ 'draft-bar--board': board }"
     :data-draft-toolbar="''"
+    :data-draft-mode="math.mode.value"
     :data-draft-paper="board || undefined"
     role="toolbar"
     aria-label="批注工具"
   >
     <QuizDraftHead />
 
-    <div class="draft-bar__row draft-bar__row--tools">
+    <div v-if="annotate" class="draft-bar__row draft-bar__row--tools">
       <QuizDraftTools class="draft-bar__tools" />
     </div>
 
     <div class="draft-bar__row draft-bar__row--edit">
-      <QuizDraftFontSizes v-if="tool === 'text'" class="draft-bar__variant" />
-      <QuizDraftWidths v-else-if="drawing" class="draft-bar__variant" />
-      <QuizDraftEraserModes v-else-if="tool === 'eraser'" class="draft-bar__variant" />
-      <p v-else class="draft-bar__variant draft-bar__move-hint">
-        <Icon name="move" :size="14" />
-        <span>拖动图片</span>
+      <QuizDraftModes class="draft-bar__modes" />
+      <template v-if="annotate">
+        <QuizDraftFontSizes v-if="tool === 'text'" class="draft-bar__variant" />
+        <QuizDraftWidths v-else-if="drawing" class="draft-bar__variant" />
+        <QuizDraftEraserModes v-else-if="tool === 'eraser'" class="draft-bar__variant" />
+        <p v-else class="draft-bar__variant draft-bar__move-hint">
+          <Icon name="move" :size="14" />
+          <span>拖动图片</span>
+        </p>
+        <QuizDraftPalette class="draft-bar__palette" />
+      </template>
+      <p v-else class="draft-bar__variant draft-bar__move-hint draft-bar__math-hint">
+        <Icon name="trending-up" :size="14" />
+        <span>数学画板 · 参数在面板里</span>
       </p>
-      <QuizDraftPalette class="draft-bar__palette" />
       <QuizDraftActions class="draft-bar__actions" />
       <QuizDraftZoom class="draft-bar__zoom" />
       <button
@@ -96,6 +106,9 @@ const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includ
 /* 桌面把两行外壳拆平，视觉上仍是一条横条；顺序用 order 排成 提示/工具/字号/色/动作/缩放/退出 */
 .draft-bar__row {
   display: contents;
+}
+.draft-bar__modes {
+  order: 0;
 }
 .draft-bar__tools {
   order: 1;
@@ -146,6 +159,7 @@ const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includ
   }
   .draft-bar__row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--mc-space-2);
     width: 100%;
@@ -156,9 +170,19 @@ const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includ
     gap: 0;
   }
   .draft-bar__row--edit {
-    flex-wrap: wrap;
     justify-content: center;
     row-gap: var(--mc-space-2);
+  }
+  .draft-bar__modes {
+    flex: none;
+  }
+  /* 移动端把「退出」提到模式这一行：动作 + 缩放正好一行，不会只剩一颗孤零零的按钮 */
+  .draft-bar__exit {
+    order: 0;
+  }
+  /* 移动端数学模式不再占一行提示：面板标题已经说明，省出画布高度 */
+  .draft-bar__math-hint {
+    display: none;
   }
   .draft-bar__move-hint span {
     display: inline;

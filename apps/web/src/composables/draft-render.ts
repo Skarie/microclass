@@ -124,6 +124,8 @@ export function drawStroke(
   const start = stroke.points[0];
   if (!start) return;
   const kind = kindOf(stroke);
+  // 数学几何由 math-render 按坐标系绘制，普通笔画层跳过，避免画两遍
+  if (kind.startsWith('math-')) return;
   const width = stroke.width ?? lineWidth;
 
   if (kind === 'erase') {
