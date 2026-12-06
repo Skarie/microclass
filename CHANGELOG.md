@@ -4,6 +4,49 @@
 
 ## [Unreleased]
 
+### 2.4.7：草稿第二版（原题批注层 / 几何工具 / 四色 / 撤销重做 / 全屏白板）（2026-12-06）
+
+**主题**：「草稿」从"旁边一块空画板"升级为"能在原题上演算"——题干与选项上直接铺一层透明墨迹，圈关键词、划掉错误项、连辅助线都行；批注期间选项自动禁用（指针与键盘都关住），按 Esc 或点「退出批注」立刻恢复答题。同时补齐直线／矩形／圆、四色墨迹、撤销／重做与全屏白板。侧边抽屉、原题批注、全屏白板三块画板共用同一份按题存的笔画，切来切去不丢线。
+
+**实现**
+
+- `use-quiz-draft`（193 行）：三种展示共用 `Map<题目 id, 笔画[]>`；撤销、重做各一条按题快照栈，上限 20 步，落新笔清空重做栈；`mode` / `board` / `annotating` 由同一 store 派生，`setMode` 顺手打开草稿，`close` 一并关白板；
+- `QuizDraftSurface`（146 行）：一块 canvas 三种外壳（`pad` / `annotate` / `board`），`data-draft-surface` 标识当前形态、`data-strokes` 暴露笔数；批注层透明、绝对定位铺满题卡，不遮文字也不改布局；
+- `QuizDraftAnnotatedCard`（57 行）：激活时给题卡加虚线框并覆盖墨迹层；关住选项靠两层——覆盖层 `pointer-events` 挡指针，父级同时把题卡 `disabled` 挡 Tab，少了任意一层都能被绕开；
+- `use-draft-canvas`（重构后 184 行）+ `draft-render`（92 行）+ `draft-geometry`（107 行）：Pointer Events 落笔，坐标归一化；自由笔 / 直线 / 矩形 / 圆统一渲进同一 canvas；矩形任意方向拖都得非负宽高，圆半径按像素距离换算（200×100 画布上也是正圆），橡皮按描边命中（矩形内部、圆心不误删）；
+- `QuizDraftAnnotateBar`（135 行）：题卡上方吸顶工具条，常驻「批注模式：Esc 退出后答题」提示、模式切换与「退出批注」；移动端没有 Esc，退出按钮补到 44px；
+- `QuizDraftModeSwitch`（86 行）：侧边草稿 / 在题目上写两段式按钮，`aria-pressed` 同步；`QuizDraftPalette`（111 行）：墨黑 / 红 / 蓝 / 绿四色，色块选中加勾与主色环（不单靠颜色表达），移动端 32px 视觉 + 44px 热区；
+- `QuizDraftToolbar`（219 行）：笔 / 直线 / 矩形 / 圆 / 橡皮 / 撤销 / 重做 / 清空 / 全屏白板；`QuizDraftBoard`（199 行）：铺满视口、题干顶部作参照、锁页面滚动，Esc 或按钮退出后回到进入前的模式；
+- `QuizStage`（226 行）：`cardDisabled = 已判分 || 批注中`；Esc 逐层收口（白板 → 草稿）；草稿打开时键盘热键让位（`blocked: drawerOpen || draftOpen`），桌面答题卡自动收起；
+- 草稿入口 `QuizDraftToggle` 贴到题号同一行（水平距离 <120px），移动端仍是 ≥44px 悬浮按钮；新增 `pen-line` / `shrink` 等图标；`tokens.css` 增加 `--mc-ink-black|red|blue|green` 四个墨色 token；
+- 组件从 `QuizDraftPad` 拆成 8 个小组件（Pad / Surface / Toolbar / Palette / ModeSwitch / AnnotateBar / AnnotatedCard / Board），单文件都压在 300 行以内，样式继续跟组件走。
+
+**边界**
+
+- 仍然只做本次会话的演算纸：不写 localStorage / sessionStorage / IndexedDB，也不上送服务端，刷新即清空；
+- 批注层只画在题面之上，不改题干与选项数据；退出批注后选项恢复原状，已判分的题继续保持禁用；
+- 不做无限撤销：撤销 / 重做各 20 步封顶；几何图形只存起止两点，落笔后不支持二次拖拽改形（要改就撤销重画）；
+- 侧边 / 批注 / 白板不是三份数据：只是同一份笔画换一块画布挂载，所以来回切不丢线。
+
+**测试**
+
+- 新增 `apps/web/test/draft-geometry.test.ts`（9 条）：归一化夹取、矩形反向拖、圆半径像素换算、点到线段距离、橡皮命中（自由笔迹 / 直线 / 矩形描边 / 圆周 / 老数据缺省 kind）；
+- 扩充 `apps/web/test/quiz-draft.test.ts`（7 → 17 条）：撤销后可重做、重做到底即停、落新笔清空重做栈、20 步上限也约束重做、切模式与开关草稿不丢笔画、白板不碰笔画、草稿相关文件不得出现持久化 API；
+- 新增 `tests/e2e/draft-v2.spec.ts`（3 条）：批注模式选项全部 disabled → 圆 / 直线 / 矩形真实落笔 → 撤销重做 → 切回侧边笔画仍在 → Esc 后选项恢复可点并选中 → 刷新清空；白板铺满视口、Esc 回原模式；移动端 390 入口 ≥44px、批注条可见、白板无横向溢出；
+- 基线：`vitest 1181 passed / 38 skipped`（2.4.6 为 1162 / 38，+19）；E2E **46 passed**（43 + 3）；`typecheck` 0 error；`eslint` 0 error（4 条既有 warning）；`prettier`；`build`；size guard 通过（645 个文件 / 待偿还技术债 19 个）。
+
+**发布与回滚**
+
+- 镜像 `microclass:2.4.7`（sha `c68231760564`，895 MB）；**保留 `2.4.6`（`97039c750a95`）、`2.4.5`、`2.4.4` 用于回滚**；`.env` 保持 `MC_DB=pg`，`MC_VERSION` 随 `.image-tag` 同步为 2.4.7（备份 `.env.bak-2.4.7-20261206-232831`）；
+- 低峰部署（2026-12-06 23:28:31，带 `.maintenance` 维护锁）：redeploy 就绪 **2 s**（总耗时 16 s），运行镜像校验为 `microclass:2.4.7`；预热五个接口 **1.6–3.1 ms**；验证通过后已删维护锁（看门狗 cron 仍 1 条）；
+- 线上验证 **24/24 全绿**（另 5 项状态记录）：`version=2.4.7`、`healthz 200`、`readyz {status:ready, db:ok, driver:pg}`；登录（admin）、课程 53 条、题库 13,258 个、题目详情、刷题页 `/lessons/38/quiz`（3 题，SPA HTML 200）、考试页 `/exams/20/take` HTML 200、8092 healthz 与首页 200；
+  - **批注构建产物证据**：`use-quiz-flow-RC95WwAv.js` 内含「在题目上写」「data-draft-surface」「批注模式：Esc 退出后答题」，入口 chunk `/assets/index-kjnnz1WQ.js` HTTP 200（27,478 B）；
+  - **Playwright 生产实测**（管理员登录 → `/lessons/38/quiz`）：题号旁「草稿」入口（与题号同排，水平距离 32px）→ 切「在题目上写」→ `data-draft-surface=annotate`，3 个选项 radio **全部 disabled** → 红色「圆」工具画圆（`data-strokes 0→1`，canvas 有效像素 **2,375**）→ 截图 → Esc → 批注层消失、radio **disabled 3→0**、点选项成功选中（`checked=true`）；截图 `build/deploy-247/annotate-1440-{before,open,after-esc}.png`；
+  - 组卷 facets：`scope=course` 200（0.49 s，total=3）、`scope=all` 200（0.31 s，total=396,505）；公告建 / 改 / 删 200，`audit_logs` 29,669→29,672（PG 写入）；
+- 观察 **10 分钟**（20 次采样 / 30 s）：healthz / courses / banks **全 200，0 条非 200**；P50/P95 = **12/17 ms、14/17 ms、9/11 ms**；`restarts=0`（api 与 db 均 0）、容器 healthy、api 5xx 日志 **0 条**、PG 连接 2；
+- 数据面：临时考试 / 临时公告均已删除（`exams=0`、`announcements=0`）；`questions 396,505`、`attempts 22`、`schema_migrations 31` 与上线前一致；8092 版本同步显示 2.4.7；
+- 失败回滚：`printf '2.4.6' > .image-tag && sed -i 's/^MC_VERSION=.*/MC_VERSION=2.4.6/' .env && bash redeploy.sh`（数据层不变，PG 数据不受影响）。
+
 ### 2.4.6：刷题 / 考试页草稿板（每题独立、刷新即清空）（2026-12-06）
 
 **主题**：练习页与考试页新增「草稿板」——题卡右上角一键打开，随手演算，不用再找纸。每道题一份独立草稿，切题自动保留、切回来仍在；数据只存在 `QuizStage` 组件内存里，**刷新即清空**，不写 localStorage / sessionStorage / IndexedDB，也不上送服务端。
