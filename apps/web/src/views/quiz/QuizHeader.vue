@@ -9,6 +9,8 @@ defineProps<{
   answered: number;
   unlocked: boolean;
   submitting: boolean;
+  /** 批注中：交卷不可点，避免画布盖着时误提交 */
+  drafting?: boolean;
 }>();
 
 const emit = defineEmits<{ submit: [] }>();
@@ -25,7 +27,7 @@ const emit = defineEmits<{ submit: [] }>();
     progress-label="练习进度"
     show-submit
     :submitting="submitting"
-    :submit-disabled="submitting || !unlocked"
+    :submit-disabled="drafting || !unlocked"
     @submit="emit('submit')"
   />
 </template>

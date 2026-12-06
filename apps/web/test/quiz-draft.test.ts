@@ -83,6 +83,18 @@ describe('草稿：入口状态', () => {
     expect(draft.strokes.value).toHaveLength(1);
     expect(draft.hasInk.value).toBe(true);
   });
+
+  it('关闭后重新打开，仍能撤销到更早一步（历史不随挂载丢失）', () => {
+    const draft = useQuizDraft();
+    draft.select(2);
+    draft.replace(2, [stroke(1)]);
+    draft.replace(2, [stroke(1), stroke(2)]);
+    draft.close();
+    draft.toggle();
+    expect(draft.canUndo.value).toBe(true);
+    draft.undo(2);
+    expect(draft.strokes.value).toHaveLength(1);
+  });
 });
 
 describe('草稿：重做', () => {
@@ -135,42 +147,46 @@ describe('草稿：重做', () => {
   });
 });
 
-describe('草稿：两种模式共用一份笔画', () => {
-  it('切到「在题目上写」再切回侧边，笔画一条不少', () => {
+describe('草稿：全屏批注层只有一块画布', () => {
+  it('打开/退出只切换画布挂载，笔画一条不少', () => {
     const draft = useQuizDraft();
     draft.select(1);
     draft.replace(1, [stroke(1), stroke(2)]);
-    draft.setMode('annotate');
-    expect(draft.mode.value).toBe('annotate');
+    draft.toggle();
     expect(draft.open.value).toBe(true);
-    expect(draft.annotating.value).toBe(true);
     expect(draft.strokes.value).toHaveLength(2);
-    draft.setMode('side');
-    expect(draft.annotating.value).toBe(false);
+    draft.close();
+    expect(draft.open.value).toBe(false);
+    draft.toggle();
+    expect(draft.open.value).toBe(true);
     expect(draft.strokes.value).toHaveLength(2);
   });
 
-  it('批注模式下的新笔画回到侧边模式仍然在', () => {
-    const draft = useQuizDraft();
-    draft.select(6);
-    draft.setMode('annotate');
-    draft.replace(6, [{ points: [{ x: 0.1, y: 0.1 }], kind: 'circle', ink: 'red' }]);
-    draft.setMode('side');
-    expect(draft.strokes.value).toHaveLength(1);
-    expect(draft.strokes.value[0]?.kind).toBe('circle');
-    expect(draft.strokes.value[0]?.ink).toBe('red');
-  });
-
-  it('关掉草稿只是退出展示，切回来笔画还在（刷新才清）', () => {
+  it('白板只是换不透明纸面：开关不碰笔画', () => {
     const draft = useQuizDraft();
     draft.select(1);
     draft.replace(1, [stroke(1)]);
-    draft.close();
-    expect(draft.open.value).toBe(false);
-    expect(draft.annotating.value).toBe(false);
-    draft.toggle();
-    expect(draft.open.value).toBe(true);
+    draft.toggleBoard();
+    expect(draft.board.value).toBe(true);
     expect(draft.strokes.value).toHaveLength(1);
+    draft.toggleBoard();
+    expect(draft.board.value).toBe(false);
+    expect(draft.strokes.value).toHaveLength(1);
+  });
+
+  it('白板与透明层共用同一份笔画，切换不新增撤销步', () => {
+    const draft = useQuizDraft();
+    draft.select(6);
+    draft.toggleBoard();
+    draft.replace(6, [{ points: [{ x: 0.1, y: 0.1 }], kind: 'circle', ink: 'red' }]);
+    draft.toggleBoard();
+    expect(draft.strokes.value).toHaveLength(1);
+    expect(draft.strokes.value[0]?.kind).toBe('circle');
+    expect(draft.strokes.value[0]?.ink).toBe('red');
+    // 只提交过一次笔画，撤销一步就回到空白；白板开关不占历史
+    draft.undo(6);
+    expect(draft.strokes.value).toEqual([]);
+    expect(draft.canUndo.value).toBe(false);
   });
 });
 
@@ -185,27 +201,24 @@ describe('草稿：工具与白板', () => {
     expect(draft.ink.value).toBe('blue');
   });
 
-  it('白板只是放大展示：开关不碰笔画，退出回到原模式', () => {
+  it('关闭批注层会顺手关白板，避免白板悬空', () => {
     const draft = useQuizDraft();
-    draft.select(1);
-    draft.replace(1, [stroke(1)]);
-    draft.setMode('annotate');
-    draft.toggleBoard();
-    expect(draft.board.value).toBe(true);
-    expect(draft.strokes.value).toHaveLength(1);
-    draft.toggleBoard();
-    expect(draft.board.value).toBe(false);
-    expect(draft.mode.value).toBe('annotate');
-    expect(draft.strokes.value).toHaveLength(1);
-  });
-
-  it('关草稿会顺手关白板，避免白板悬空', () => {
-    const draft = useQuizDraft();
+    draft.toggle();
     draft.toggleBoard();
     expect(draft.board.value).toBe(true);
     draft.close();
     expect(draft.board.value).toBe(false);
     expect(draft.open.value).toBe(false);
+  });
+
+  it('白板状态下退出再打开，回到透明批注层', () => {
+    const draft = useQuizDraft();
+    draft.toggle();
+    draft.toggleBoard();
+    draft.close();
+    draft.toggle();
+    expect(draft.open.value).toBe(true);
+    expect(draft.board.value).toBe(false);
   });
 });
 
@@ -226,7 +239,7 @@ describe('草稿：刷新即清空', () => {
         .map((name) => path.join(quiz, name)),
       path.join(quiz, 'QuizStage.vue'),
     ];
-    expect(files.length).toBeGreaterThanOrEqual(10);
+    expect(files.length).toBeGreaterThanOrEqual(8);
     for (const file of files) {
       const text = fs.readFileSync(file, 'utf8');
       expect(text, `${path.basename(file)} 不应写任何本地存储`).not.toMatch(

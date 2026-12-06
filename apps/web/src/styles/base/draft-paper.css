@@ -1,0 +1,11 @@
+/**
+ * 草稿白板纸面：白板在明暗两套主题下都是白纸，
+ * 四色墨要压深（暗色主题的浅墨画在白纸上会看不见）。
+ * 属性挂在画布层与工具条根节点上；canvas 从自身读 --mc-ink-*，四色色块也跟着变。
+ */
+[data-draft-paper] {
+  --mc-ink-black: var(--mc-paper-fg);
+  --mc-ink-red: color-mix(in srgb, var(--mc-danger) 70%, var(--mc-paper-fg));
+  --mc-ink-blue: color-mix(in srgb, var(--mc-info) 70%, var(--mc-paper-fg));
+  --mc-ink-green: color-mix(in srgb, var(--mc-success) 70%, var(--mc-paper-fg));
+}

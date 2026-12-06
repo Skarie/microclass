@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
 import QuizHeader from './quiz/QuizHeader.vue';
@@ -10,8 +11,10 @@ import { useQuizSession } from '@/composables/use-quiz-session';
  * 课后练习 = 只做编排：题头（练习/结果）、未解锁提示、空状态、刷题主区。
  * 取题/作答/标记/提交/结果统计在 use-quiz-session；
  * 单题、操作条、答题卡与键盘交互在 ./quiz/*。
+ * `drafting` 只用于把批注中的交卷按钮一起禁用（画布层盖住了题头）。
  */
 const session = useQuizSession();
+const drafting = ref(false);
 </script>
 
 <template>
@@ -39,6 +42,7 @@ const session = useQuizSession();
       :answered="session.answeredCount"
       :unlocked="session.unlocked"
       :submitting="session.submitting"
+      :drafting="drafting"
       @submit="session.submit"
     />
 
@@ -52,7 +56,7 @@ const session = useQuizSession();
       title="本课时还没有配套题目"
       description="教师可在「题库管理」中创建题目并关联到该课时。"
     />
-    <QuizStage v-else :flow="session" draft />
+    <QuizStage v-else :flow="session" draft @draft-open-change="drafting = $event" />
   </section>
 </template>
 

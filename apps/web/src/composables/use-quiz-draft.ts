@@ -1,14 +1,14 @@
 import { computed, ref } from 'vue';
 
 /**
- * 题目旁草稿（纯内存）：每道题一份笔画，刷新即清空。
+ * 题目批注层（纯内存）：每道题一份笔画，刷新即清空。
  *
  * 为什么不做持久化：这是"随手演算"的草稿，不是笔记；用户明确要求刷新后消失。
  * 因此这里**刻意不碰** localStorage / sessionStorage / IndexedDB，也不发给服务端。
  *
- * 第二版要点：
- * - 两种展示方式（侧边抽屉 / 直接在题目上批注）**共用同一份笔画 Map**，
- *   切模式只是换一块画布挂载，数据不搬家，所以切来切去不丢笔迹；
+ * 第三版要点：
+ * - 只有一层全屏批注画布：`open` 控制挂载，`board` 只是同一块画布的不透明纸面，
+ *   不再有"侧边 / 在题目上写"两种模式，也没有第二块画板需要同步；
  * - 撤销与重做各自一条栈，步数上限 20；落新笔会清空重做栈（常规编辑器语义）。
  */
 
@@ -26,9 +26,6 @@ export type DraftInk = 'black' | 'red' | 'blue' | 'green';
 
 /** 工具：自由笔 + 三种几何图形 + 橡皮。 */
 export type DraftTool = 'pen' | 'line' | 'rect' | 'circle' | 'eraser';
-
-/** 草稿的两种展开方式：侧边抽屉（默认）/ 覆盖在题目上的批注层。 */
-export type DraftMode = 'side' | 'annotate';
 
 /** 一条笔画 = 一次 pointerdown → pointerup。 */
 export interface DraftStroke {
@@ -48,8 +45,7 @@ type SnapshotMap = Map<number, DraftStroke[][]>;
 
 export function useQuizDraft() {
   const open = ref(false);
-  const mode = ref<DraftMode>('side');
-  /** 白板：把当前题的画布放大到整屏，退出后回到原来的模式 */
+  /** 白板：同一块全屏画布换成不透明纸面，退出后回到透明批注层 */
   const board = ref(false);
   const tool = ref<DraftTool>('pen');
   const ink = ref<DraftInk>('black');
@@ -73,8 +69,6 @@ export function useQuizDraft() {
     return id !== null && (future.value.get(id)?.length ?? 0) > 0;
   });
   const hasInk = computed(() => strokes.value.length > 0);
-  /** 「在题目上写」是否生效：模式选它 + 草稿处于打开状态 */
-  const annotating = computed(() => open.value && mode.value === 'annotate');
 
   function select(id: number | null): void {
     currentId.value = id;
@@ -138,11 +132,6 @@ export function useQuizDraft() {
     replace(id, []);
   }
 
-  function setMode(next: DraftMode): void {
-    mode.value = next;
-    open.value = true;
-  }
-
   function setTool(next: DraftTool): void {
     tool.value = next;
   }
@@ -153,7 +142,6 @@ export function useQuizDraft() {
 
   function toggleBoard(): void {
     board.value = !board.value;
-    if (board.value) open.value = true;
   }
 
   function toggle(): void {
@@ -168,9 +156,7 @@ export function useQuizDraft() {
 
   return {
     open,
-    mode,
     board,
-    annotating,
     tool,
     ink,
     currentId,
@@ -183,7 +169,6 @@ export function useQuizDraft() {
     undo,
     redo,
     clear,
-    setMode,
     setTool,
     setInk,
     toggleBoard,

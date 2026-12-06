@@ -4,6 +4,41 @@
 
 ## [Unreleased]
 
+### 草稿第三版：全屏批注层（2.4.7-draft3 预览）（2026-12-07）
+
+**主题**：删掉侧边抽屉与「在题目上写」的模式切换，草稿只剩**一块铺满可视区的透明画布**——题干、选项、答题卡都在墨迹下面，题干外的空白处也能直接写。顶部吸附一条半透明浮动工具条（提示 / 笔·直线·矩形·圆·橡皮 / 四色 / 撤销·重做·清空·白板 / 退出）；题号旁的入口胶囊打开后变「退出草稿」并抬到画布之上。批注时选项、翻页与交卷禁用，Esc 或「退出」恢复；白板仍是全屏，换成不透明白纸，墨色自动切深。**预览版本，不占正式版本号**。
+
+**实现**
+
+- 新增 `QuizDraftOverlay.vue`（129 行）：`position: fixed; top: var(--mc-topbar-height); bottom: 0`，画布铺满可视区；顶栏不被覆盖，主题/导航按钮仍可点。画布 z-index=modal、工具条单独 teleport 到 body 并高一档，入口胶囊打开时再高一档（z=modal+1），三者不互相压住；
+- 重写 `QuizDraftToolbar.vue`（285 行）：桌面一行排完（提示 / 工具 / 四色 / 编辑 / 白板 / 退出）；≤1023px 自动折三行（提示+退出 / 五工具 / 四色+撤销重做清空白板），移动端退出与工具均 ≥44px，色块 32px 视觉 + 44px 热区；
+- 删除 `QuizDraftPad.vue`（219 行）、`QuizDraftModeSwitch.vue`（84 行）、`QuizDraftAnnotatedCard.vue`（53 行）、`QuizDraftAnnotateBar.vue`（132 行）、`QuizDraftBoard.vue`（196 行）、`QuizDraftSurface.vue`（143 行）：侧边 / 批注 / 白板三种外壳合并为一块画布，草稿组件从 9 个降到 4 个；
+- `use-quiz-draft`（170 行）去掉 `mode` / `annotating` / `setMode`，只保留 `open` / `board`；每题 Map、撤销重做各 20 步、纯内存刷新即清全部保留；
+- `use-draft-canvas` / `draft-render`：`readInkPalette(scope)` 从画布自身读墨色；新增 `styles/base/draft-paper.css`，白板用「纸白底 + 深墨」——`--mc-ink-*` 由 `--mc-paper-fg` 与语义色 `color-mix` 派生，暗色主题下浅墨画白纸不会看不见；色块在暗色工具条上加纸白描边，选中勾改纸白；
+- 批注时 `QuizQuestionCard` 的选项/填空/简答全部 `disabled`，收起「标记疑问」；`QuizActionBar` 的翻页/答题卡/标记禁用；桌面答题卡保持可见但不接受键盘操作（`inert`）；交卷按钮由页面接收 `draft-open-change` 后禁用；
+- 无障碍：Esc 关闭并 `preventDefault`；关闭后焦点回到入口胶囊；画布 `role=application` + `aria-label`（第 N 题全屏批注层），工具/色块/白板 `aria-pressed`，清空二次确认按钮的 `aria-label` 同步；
+- 进入批注锁页面滚动（fixed 画布与滚动内容不会错位），退出 / 路由离开时还原。
+
+**边界**
+
+- 仍然只做本次会话的演算纸：不写 localStorage / sessionStorage / IndexedDB，也不上送服务端，刷新即清空；
+- 不做无限撤销：撤销 / 重做各 20 步封顶；几何图形只存起止两点，落笔后不支持二次拖拽改形；
+- 批注层不改题干与选项数据；退出后选项恢复，已判分的题继续保持禁用；
+- 白板与透明层是同一份笔画，换纸面不新增撤销步；关闭草稿顺手关白板。
+
+**测试与门禁**
+
+- `apps/web/test/quiz-draft.test.ts` 17 → 18 条：模式相关用例改为「全屏批注层只有一块画布」；新增「白板与透明层共用同一份笔画，切换不新增撤销步」「关闭后重新打开仍能撤销」；
+- `tests/e2e/draft.spec.ts`（3 条）+ `tests/e2e/draft-v3.spec.ts`（3 条）替换原 6 条：进入全屏批注层、题干外空白处真实落笔（并从 canvas 像素确认）、选项与交卷禁用、退出恢复、几何工具/撤销重做/橡皮/清空、白板不透明白底且仍全屏、Esc/焦点回收/aria-pressed、390 无横向溢出；
+- 基线：`vitest 1182 passed / 38 skipped`（1181 + 1）；E2E **46 passed**（1.5 min）；`typecheck` 0 error；`eslint` 0 error；`prettier`；`build`；size guard 通过（641 个文件 / 待偿还技术债 19 个）；Impeccable 检测器空结果；
+- 截图：`build/draft-v3/`（1440 / 390 × 明暗：entry / overlay / toolbar / board，16 张）+ 生产预览实测 5 张。
+
+**预览部署**
+
+- 镜像 `microclass:2.4.7-draft3`（运行时 `MC_VERSION=2.4.7`，版本接口不变）；`.image-tag=2.4.7-draft3`；保留 `microclass:2.4.7` 回滚；
+- 维护锁 `.maintenance` 在部署前打开、验证通过后删除；回滚：`bash rollback-draft3.sh`（`.image-tag=2.4.7` + `MC_VERSION=2.4.7` + `redeploy.sh`）；
+- 用户预览入口：刷题页题号旁「草稿」→ 全屏批注层；`http://192.168.1.10:8091/lessons/38/quiz`。
+
 ### 2.4.7：草稿第二版（原题批注层 / 几何工具 / 四色 / 撤销重做 / 全屏白板）（2026-12-06）
 
 **主题**：「草稿」从"旁边一块空画板"升级为"能在原题上演算"——题干与选项上直接铺一层透明墨迹，圈关键词、划掉错误项、连辅助线都行；批注期间选项自动禁用（指针与键盘都关住），按 Esc 或点「退出批注」立刻恢复答题。同时补齐直线／矩形／圆、四色墨迹、撤销／重做与全屏白板。侧边抽屉、原题批注、全屏白板三块画板共用同一份按题存的笔画，切来切去不丢线。

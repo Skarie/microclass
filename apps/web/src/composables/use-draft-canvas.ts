@@ -51,7 +51,7 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     const size = box();
     if (!el || !ctx || !size) return;
     ctx.clearRect(0, 0, size.width, size.height);
-    const palette = readInkPalette();
+    const palette = readInkPalette(el);
     for (const stroke of options.strokes()) {
       if (erased.has(stroke)) continue;
       drawStroke(ctx, stroke, size, inkColor(palette, stroke.ink));

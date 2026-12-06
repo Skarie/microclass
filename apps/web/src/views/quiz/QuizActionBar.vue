@@ -13,6 +13,8 @@ defineProps<{
   revealed: boolean;
   /** 错题本不需要「标记疑问」 */
   showMark?: boolean;
+  /** 批注中：翻页/答题卡/标记都停用，避免键盘绕过画布操作 */
+  disabled?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +37,7 @@ const emit = defineEmits<{
       :class="{ 'bar__mark--on': marked }"
       type="button"
       :aria-pressed="marked"
+      :disabled="disabled"
       @click="emit('mark')"
     >
       <Icon name="helpCircle" :size="14" />
@@ -43,12 +46,12 @@ const emit = defineEmits<{
 
     <span class="mc-spacer" />
 
-    <button class="mc-btn bar__btn bar__prev" type="button" :disabled="index <= 0" @click="emit('prev')">
+    <button class="mc-btn bar__btn bar__prev" type="button" :disabled="disabled || index <= 0" @click="emit('prev')">
       <Icon name="chevron-left" :size="16" />
       上一题
     </button>
 
-    <button class="mc-btn bar__btn bar__card" type="button" @click="emit('card')">
+    <button class="mc-btn bar__btn bar__card" type="button" :disabled="disabled" @click="emit('card')">
       <Icon name="grid" :size="16" />
       答题卡
     </button>
@@ -56,7 +59,7 @@ const emit = defineEmits<{
     <button
       class="mc-btn mc-btn--primary bar__btn bar__next"
       type="button"
-      :disabled="index >= total - 1"
+      :disabled="disabled || index >= total - 1"
       @click="emit('next')"
     >
       下一题
@@ -119,6 +122,11 @@ const emit = defineEmits<{
 .bar__mark:hover {
   background: var(--mc-bg-hover);
   color: var(--mc-text-secondary);
+}
+
+.bar__mark:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .bar__mark--on {

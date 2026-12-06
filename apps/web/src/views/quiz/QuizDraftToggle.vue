@@ -4,11 +4,12 @@ import Icon from '@/components/Icon.vue';
 import { useDraft } from '@/composables/use-draft-context';
 
 /**
- * 草稿入口：桌面挂在题号右侧，一枚小胶囊（离题最近、几乎不占视觉）；
+ * 批注层入口：桌面挂在题号右侧，一枚小胶囊（离题最近、几乎不占视觉）；
  * 移动端变成右下悬浮按钮，固定在底部操作条上方，不遮挡题干与选项。
- * 入口状态与动作都来自草稿 store，所以侧边/批注两种模式共用同一个按钮。
  *
- * 暴露 focus()：草稿关闭后把焦点送回入口，键盘用户不会掉到 body 上。
+ * 打开后胶囊变成「退出草稿」，并抬到透明画布之上（z-index 比画布层高一档）：
+ * 用户在最熟悉的位置就能退出，不用去顶部工具条里找；顶部「退出」与 Esc 仍在。
+ * 暴露 focus()：关闭后把焦点送回入口，键盘用户不会掉到 body 上。
  */
 const { open, hasInk, toggle } = useDraft();
 
@@ -22,12 +23,12 @@ defineExpose({ focus: (): void => button.value?.focus() });
     class="draft-toggle"
     :class="{ 'draft-toggle--on': open }"
     type="button"
-    :aria-label="open ? '收起草稿' : '打开草稿'"
+    :aria-label="open ? '退出草稿' : '打开草稿'"
     :aria-pressed="open"
     @click="toggle"
   >
     <Icon name="pen-line" :size="14" />
-    <span class="draft-toggle__text">草稿</span>
+    <span class="draft-toggle__text">{{ open ? '退出草稿' : '草稿' }}</span>
     <span v-if="hasInk" class="draft-toggle__dot" aria-hidden="true" />
   </button>
 </template>
@@ -64,10 +65,13 @@ defineExpose({ focus: (): void => button.value?.focus() });
   outline-offset: var(--mc-focus-ring-offset);
 }
 
+/* 打开后抬到透明画布之上：点它即退出；工具条（modal+2）仍会在重叠处盖住它 */
 .draft-toggle--on {
   border-color: var(--mc-primary-border);
   background: var(--mc-primary-soft);
   color: var(--mc-primary-fg);
+  position: relative;
+  z-index: calc(var(--mc-z-modal) + 1);
 }
 
 .draft-toggle__dot {
@@ -90,6 +94,11 @@ defineExpose({ focus: (): void => button.value?.focus() });
     box-shadow: var(--mc-shadow-md);
     color: var(--mc-text-secondary);
     font-size: var(--mc-text-sm);
+  }
+
+  /* 悬浮入口同样要抬到画布之上，否则打开后点不到「退出草稿」 */
+  .draft-toggle--on {
+    z-index: calc(var(--mc-z-modal) + 1);
   }
 }
 </style>

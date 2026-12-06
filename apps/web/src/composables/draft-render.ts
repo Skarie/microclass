@@ -21,9 +21,14 @@ const INK_VARS: Record<DraftInk, string> = {
 
 export type InkPalette = Record<DraftInk, string>;
 
-/** 读出四色墨迹；每次重绘读一次，避免逐笔触发样式计算 */
-export function readInkPalette(): InkPalette {
-  const style = getComputedStyle(document.documentElement);
+/**
+ * 读出四色墨迹；每次重绘读一次，避免逐笔触发样式计算。
+ *
+ * `scope` 用来支持"白板纸面"：白板的 canvas 带 `data-draft-paper`，
+ * 在它身上读会拿到 tokens.css 里的深墨覆盖值；不传就按当前主题读。
+ */
+export function readInkPalette(scope: Element | null = document.documentElement): InkPalette {
+  const style = getComputedStyle(scope ?? document.documentElement);
   const read = (name: string): string => style.getPropertyValue(name).trim();
   return {
     black: read(INK_VARS.black),

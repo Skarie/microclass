@@ -2,10 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import QuizActionBar from './QuizActionBar.vue';
 import QuizAnswerDock from './QuizAnswerDock.vue';
-import QuizDraftAnnotateBar from './QuizDraftAnnotateBar.vue';
-import QuizDraftAnnotatedCard from './QuizDraftAnnotatedCard.vue';
-import QuizDraftBoard from './QuizDraftBoard.vue';
-import QuizDraftPad from './QuizDraftPad.vue';
+import QuizDraftOverlay from './QuizDraftOverlay.vue';
 import QuizDraftToggle from './QuizDraftToggle.vue';
 import QuizQuestionCard from './QuizQuestionCard.vue';
 import { useQuizDraft } from '@/composables/use-quiz-draft';
@@ -17,8 +14,9 @@ import type { QuizFlowState } from '@/composables/use-quiz-flow';
  * 单题流主区：单题卡片 + 底部操作条 + 右侧答题卡/移动抽屉。
  * 练习、考试、错题本共用；页面用 after-question 插槽追加各自的操作（如看解析/标记掌握）。
  *
- * 传 draft 时开启草稿（题号旁小胶囊进入），三种界面共用一份按题存的内存笔画：
- * 侧边抽屉、题目批注层、全屏白板。状态集中在 useQuizDraft，这里只做编排与 Esc 收口。
+ * 传 draft 时开启草稿：题号旁的小胶囊打开一块铺满可视区的透明批注画布，
+ * 题目/选项/答题卡都在墨迹下面。批注期间题卡选项、底部翻页与交卷都关住，
+ * 退出后恢复；状态仍在 useQuizDraft，Esc 与焦点回收由批注层自己处理。
  */
 const props = withDefaults(
   defineProps<{
@@ -31,6 +29,8 @@ const props = withDefaults(
   }>(),
   { mode: 'quiz', showCount: true, showMark: true, draft: false },
 );
+
+const emit = defineEmits<{ 'draft-open-change': [open: boolean] }>();
 
 const drawerOpen = ref(false);
 const sheetOpen = ref(true);
@@ -56,22 +56,13 @@ const currentPicked = computed(() => (current.value ? props.flow.pickedOf(curren
 const currentMarked = computed(() => (current.value ? props.flow.isMarked(current.value.id) : false));
 const currentGraded = computed(() => (current.value ? props.flow.gradedOf(current.value.id) : null));
 
-/* 草稿状态：本组件提供，草稿子组件各自 inject（同一批 ref） */
-const {
-  open: draftOpen,
-  mode: draftMode,
-  board: draftBoard,
-  annotating: draftAnnotating,
-  select: selectDraft,
-  close: closeDraft,
-  toggleBoard,
-} = provideDraft(useQuizDraft());
+/* 草稿状态：本组件提供，批注层 / 入口胶囊各自 inject（同一批 ref） */
+const { open: draftOpen, select: selectDraft } = provideDraft(useQuizDraft());
 
-/* 批注时画布铺在题卡上，侧边抽屉与白板此时都不挂载，保证同一时间只有一块画板 */
-const annotatingCard = computed(() => draftAnnotating.value && !draftBoard.value);
-const padOpen = computed(() => draftOpen.value && draftMode.value === 'side' && !draftBoard.value);
-/** 批注模式下题卡整体禁用：覆盖层挡指针 + disabled 挡键盘，双保险 */
-const cardDisabled = computed(() => Boolean(currentGraded.value) || annotatingCard.value);
+/** 批注中题卡整体禁用：画布挡住指针 + disabled 挡住 Tab，双保险 */
+const cardDisabled = computed(() => Boolean(currentGraded.value) || draftOpen.value);
+/** 交卷按钮在页面题头里，靠这个事件让页面一起禁用 */
+watch(draftOpen, (open) => emit('draft-open-change', open), { immediate: true });
 
 // 换题只切当前题号：每题笔画留在 Map 里，切回来仍是原内容
 watch(
@@ -80,24 +71,12 @@ watch(
   { immediate: true },
 );
 
-/** 入口胶囊：草稿关闭后把焦点送回它（否则键盘用户会掉到 body 上） */
+/** 入口胶囊：批注层关闭后把焦点送回它（否则键盘用户会掉到 body 上） */
 const draftToggle = ref<{ focus: () => void } | null>(null);
 watch(draftOpen, (open) => {
   if (open) return;
   void nextTick().then(() => draftToggle.value?.focus());
 });
-
-/** Esc 逐层收口：白板 → 批注/侧边 → 都不在就不拦 */
-function onEscape(event: KeyboardEvent): void {
-  if (event.key !== 'Escape') return;
-  if (draftBoard.value) {
-    toggleBoard();
-    return;
-  }
-  if (draftOpen.value) closeDraft();
-}
-onMounted(() => window.addEventListener('keydown', onEscape));
-onBeforeUnmount(() => window.removeEventListener('keydown', onEscape));
 
 function onInput(value: string): void {
   const q = current.value;
@@ -127,28 +106,24 @@ useQuizHotkeys({
 <template>
   <div class="quiz__body" :class="{ 'quiz__body--solo': !sheetOpen }">
     <div class="quiz__main">
-      <QuizDraftAnnotateBar v-if="draft && current && annotatingCard" />
-
-      <QuizDraftAnnotatedCard :active="draft && annotatingCard" :index="flow.currentIndex">
-        <QuizQuestionCard
-          v-if="current"
-          :q="current"
-          :index="flow.currentIndex"
-          :answer="currentAnswer"
-          :picked="currentPicked"
-          :marked="currentMarked"
-          :graded="currentGraded"
-          :disabled="cardDisabled"
-          :markable="showMark && !annotatingCard"
-          @pick="flow.choose"
-          @input="onInput"
-          @mark="onMark"
-        >
-          <template v-if="draft" #draft>
-            <QuizDraftToggle ref="draftToggle" />
-          </template>
-        </QuizQuestionCard>
-      </QuizDraftAnnotatedCard>
+      <QuizQuestionCard
+        v-if="current"
+        :q="current"
+        :index="flow.currentIndex"
+        :answer="currentAnswer"
+        :picked="currentPicked"
+        :marked="currentMarked"
+        :graded="currentGraded"
+        :disabled="cardDisabled"
+        :markable="showMark && !draftOpen"
+        @pick="flow.choose"
+        @input="onInput"
+        @mark="onMark"
+      >
+        <template v-if="draft" #draft>
+          <QuizDraftToggle ref="draftToggle" />
+        </template>
+      </QuizQuestionCard>
 
       <slot name="after-question" />
 
@@ -158,6 +133,7 @@ useQuizHotkeys({
         :marked="currentMarked"
         :revealed="flow.revealed"
         :show-mark="showMark"
+        :disabled="draftOpen"
         @prev="flow.prev"
         @next="flow.next"
         @mark="onMark"
@@ -166,19 +142,17 @@ useQuizHotkeys({
     </div>
 
     <QuizAnswerDock
-      v-if="!draftOpen || narrow"
       :flow="flow"
       :open="sheetOpen"
       :drawer-open="drawerOpen"
       :mode="mode"
       :show-count="showCount"
+      :blocked="draftOpen"
       @close-sheet="sheetOpen = false"
       @close-drawer="drawerOpen = false"
     />
 
-    <QuizDraftPad v-if="draft && current" :open="padOpen" :index="flow.currentIndex" />
-
-    <QuizDraftBoard v-if="draft && current && draftBoard" :index="flow.currentIndex" :stem="current.stem" />
+    <QuizDraftOverlay v-if="draft && current && draftOpen" :index="flow.currentIndex" />
   </div>
 </template>
 

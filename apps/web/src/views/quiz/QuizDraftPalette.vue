@@ -91,9 +91,27 @@ const COLORS: { value: DraftInk; label: string }[] = [
   pointer-events: none;
 }
 
+/* 白板纸面上四色是深墨，选中勾改成纸白才看得见 */
+[data-draft-paper] .draft-palette__swatch {
+  color: var(--mc-paper-bg);
+}
+
+/* 暗色主题下工具条仍是深色，深墨芯片会糊进底里：加一圈纸白把芯片托出来 */
+html[data-theme='dark'] [data-draft-paper] .draft-palette__swatch {
+  border-color: var(--mc-paper-bg);
+  box-shadow: 0 0 0 2px var(--mc-paper-bg);
+}
+
+html[data-theme='dark'] [data-draft-paper] .draft-palette__swatch--on {
+  box-shadow:
+    0 0 0 2px var(--mc-paper-bg),
+    0 0 0 4px var(--mc-primary);
+}
+
 @media (max-width: 1023px) {
+  /* 浮动工具条 390 宽时，四色要紧挨着才能和动作组排进同一行 */
   .draft-palette {
-    gap: var(--mc-space-2);
+    gap: var(--mc-space-1);
   }
 
   .draft-palette__swatch {

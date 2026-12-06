@@ -17,6 +17,8 @@ const props = withDefaults(
     /** 错题本展示未做/已看/已掌握；练习与考试展示未答/已答/标记 */
     mode?: 'quiz' | 'wrong' | 'exam';
     showCount?: boolean;
+    /** 批注中：答题卡仍可见（在透明画布下面），但不再接受键盘操作 */
+    blocked?: boolean;
   }>(),
   { mode: 'quiz', showCount: true },
 );
@@ -50,7 +52,7 @@ function changeCount(value: number): void {
 </script>
 
 <template>
-  <aside v-if="open" class="quiz__aside mc-card">
+  <aside v-if="open" class="quiz__aside mc-card" :inert="blocked || undefined">
     <QuizAnswerSheet
       v-bind="sheetProps"
       :closable="false"

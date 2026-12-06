@@ -5,7 +5,7 @@
  *  - 固定题头（含倒计时）、单题卡片、底部操作条、右侧答题卡/移动抽屉：views/quiz/*
  * 答案编码与后端一致：单选/多选传选项下标（多选逗号升序），判断传 T/F。
  */
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import EmptyState from '@/components/EmptyState.vue';
 import Tag from '@/components/Tag.vue';
 import ExamClock from './exam-take/ExamClock.vue';
@@ -16,6 +16,8 @@ import QuizStage from './quiz/QuizStage.vue';
 import { useExamTake } from '@/composables/use-exam-take';
 
 const take = useExamTake();
+/** 批注中禁用交卷：画布层盖住题头，按钮不可见但仍可能被键盘触发 */
+const drafting = ref(false);
 
 const examTitle = computed(() => take.data?.exam.title ?? '');
 const examDescription = computed(
@@ -47,7 +49,7 @@ const clockWarn = computed(() => take.limitSeconds > 0 && take.remaining <= 60);
       progress-label="考试进度"
       :show-submit="take.questions.length > 0"
       :submitting="take.submitting"
-      :submit-disabled="take.submitting"
+      :submit-disabled="take.submitting || drafting"
       @submit="take.submit()"
     >
       <template #badges>
@@ -68,7 +70,7 @@ const clockWarn = computed(() => take.limitSeconds > 0 && take.remaining <= 60);
       description="请联系教师完成组卷后再来作答。"
     />
 
-    <QuizStage v-else :flow="take" mode="exam" :show-count="false" draft />
+    <QuizStage v-else :flow="take" mode="exam" :show-count="false" draft @draft-open-change="drafting = $event" />
   </section>
 </template>
 
