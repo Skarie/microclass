@@ -5,7 +5,7 @@
  *  - 固定题头（含倒计时）、单题卡片、底部操作条、右侧答题卡/移动抽屉：views/quiz/*
  * 答案编码与后端一致：单选/多选传选项下标（多选逗号升序），判断传 T/F。
  */
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import EmptyState from '@/components/EmptyState.vue';
 import Tag from '@/components/Tag.vue';
 import ExamClock from './exam-take/ExamClock.vue';
@@ -14,10 +14,20 @@ import ExamTakeLoadFail from './exam-take/ExamTakeLoadFail.vue';
 import QuizFlowHeader from './quiz/QuizFlowHeader.vue';
 import QuizStage from './quiz/QuizStage.vue';
 import { useExamTake } from '@/composables/use-exam-take';
+import type { DraftStore } from '@/composables/use-draft-context';
+import type { DraftMathStore } from '@/composables/use-draft-math-context';
 
-const take = useExamTake();
+/** 交卷（含倒计时自动交卷）时采集草稿：页面先拿到 QuizStage 的 store，再交给 composable */
+const draftStore = shallowRef<DraftStore | null>(null);
+const mathStore = shallowRef<DraftMathStore | null>(null);
+const take = useExamTake({ draft: () => draftStore.value, math: () => mathStore.value });
 /** 批注中禁用交卷：画布层盖住题头，按钮不可见但仍可能被键盘触发 */
 const drafting = ref(false);
+
+function onDraftStores(draft: DraftStore, math: DraftMathStore): void {
+  draftStore.value = draft;
+  mathStore.value = math;
+}
 
 const examTitle = computed(() => take.data?.exam.title ?? '');
 const examDescription = computed(
@@ -70,7 +80,15 @@ const clockWarn = computed(() => take.limitSeconds > 0 && take.remaining <= 60);
       description="请联系教师完成组卷后再来作答。"
     />
 
-    <QuizStage v-else :flow="take" mode="exam" :show-count="false" draft @draft-open-change="drafting = $event" />
+    <QuizStage
+      v-else
+      :flow="take"
+      mode="exam"
+      :show-count="false"
+      draft
+      @draft-open-change="drafting = $event"
+      @draft-stores="onDraftStores"
+    />
   </section>
 </template>
 

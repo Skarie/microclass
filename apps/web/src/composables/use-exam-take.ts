@@ -5,9 +5,18 @@ import { errorMessage, useAsync } from '@/composables/useAsync';
 import { askConfirm } from '@/composables/use-confirm';
 import { useExamCountdown } from '@/composables/use-exam-countdown';
 import { useQuizFlow } from '@/composables/use-quiz-flow';
+import { saveDraftSnapshotsForAttempt } from '@/composables/use-draft-snapshot';
+import type { DraftStore } from '@/composables/use-draft-context';
+import type { DraftMathStore } from '@/composables/use-draft-math-context';
 import { useToastStore } from '@/stores/toast';
 import type { QuizQuestion } from '@/utils/quiz';
 import type { ExamSubmitResult } from '@/api/types';
+
+export interface ExamTakeOptions {
+  /** 草稿 store 的取值器：交卷（含到点自动交卷）时采集快照用 */
+  draft?: () => DraftStore | null;
+  math?: () => DraftMathStore | null;
+}
 
 export interface ExamQuestion extends QuizQuestion {
   sort: number;
@@ -32,7 +41,7 @@ export interface ExamTakeResponse {
  *  - 单题导航/作答/标记在 use-quiz-flow，倒计时与自动交卷在 use-exam-countdown
  *  - 答案编码与后端一致：单选/多选传选项下标（多选逗号升序），判断传 T/F
  */
-export function useExamTake() {
+export function useExamTake(options?: ExamTakeOptions) {
   const route = useRoute();
   const router = useRouter();
   const toast = useToastStore();
@@ -77,10 +86,16 @@ export function useExamTake() {
         answers: flow.buildAnswersPayload(),
         startedAt: countdown.startedAt.value,
       };
-      await api.post<ExamSubmitResult>(`/exams/${examId.value}/submit`, payload);
+      const result = await api.post<ExamSubmitResult>(`/exams/${examId.value}/submit`, payload);
       submitted.value = true;
       countdown.stop();
       toast.success('交卷成功，正在生成成绩…');
+      // 草稿是增强：保存失败只警告，不阻断跳转（也不改交卷结果）
+      try {
+        await saveDraftSnapshotsForAttempt('exam', result.attemptId, options?.draft?.(), options?.math?.());
+      } catch {
+        toast.warning('草稿未能保存');
+      }
       await router.push({ name: 'exam-result', params: { id: examId.value } });
       return true;
     } catch (e) {

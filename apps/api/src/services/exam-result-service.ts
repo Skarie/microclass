@@ -11,6 +11,11 @@ import { buildMyResult, buildScoreSheet, buildScoreSheetCsv, type MyResult, type
 import type { ExamLifecycleService } from './exam-lifecycle-service.js';
 import type { ExamPaperCache } from './exam-paper-cache.js';
 
+/** 未知值取字符串（只用于展示，非字符串一律当空） */
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 export class ExamResultService {
   constructor(
     private readonly exams: ExamRepository,
@@ -18,12 +23,31 @@ export class ExamResultService {
     private readonly lifecycle: ExamLifecycleService,
   ) {}
 
-  /** 我的成绩（含逐题结果，便于复盘） */
-  async myResult(viewer: User, examId: number): Promise<MyResult> {
+  /**
+   * 我的成绩（含逐题结果，便于复盘）。
+   *
+   * `options.userId` 是教师/管理员查看学员答卷的入口（成绩单行 → 查看答卷）；
+   * 学员只能看自己的，传别人的 id 直接 403（不泄露「有没有这个人」）。
+   */
+  async myResult(viewer: User, examId: number, options?: { userId?: number }): Promise<MyResult> {
     const exam = await this.lifecycle.findById(examId);
-    const attempt = await this.exams.findAttempt(examId, viewer.id);
-    if (!attempt) throw AppError.notFound('暂无成绩');
-    return buildMyResult(exam, attempt, await this.paperCache.paperOf(examId), viewer);
+    const targetId = options?.userId ?? viewer.id;
+    const isManager = viewer.role === 'admin' || viewer.role === 'teacher';
+    if (targetId !== viewer.id && !isManager) throw AppError.forbidden('无权查看其他学员的成绩');
+    const viewingOther = targetId !== viewer.id;
+    const attempt = viewingOther
+      ? await this.exams.findAttemptWithStudent(examId, targetId)
+      : await this.exams.findAttempt(examId, targetId);
+    if (!attempt) throw AppError.notFound(viewingOther ? '该学员暂无成绩' : '暂无成绩');
+    const student =
+      viewingOther && 'username' in attempt
+        ? {
+            id: attempt.user_id,
+            username: textOf((attempt as { username?: unknown }).username),
+            display_name: textOf((attempt as { display_name?: unknown }).display_name),
+          }
+        : undefined;
+    return buildMyResult(exam, attempt, await this.paperCache.paperOf(examId), viewer, student);
   }
 
   /** 成绩单：全部学生作答 + 统计（管理端） */

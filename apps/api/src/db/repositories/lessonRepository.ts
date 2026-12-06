@@ -8,6 +8,7 @@ import type { Lesson, LessonSource } from '@microclass/shared';
 import type { Db } from '../client.js';
 import { createSqliteAsyncDb, type AsyncDb } from '../async.js';
 import { naturalNumberPrefix } from '../sql.js';
+import { purgeDraftSnapshotsForLesson, purgeDraftSnapshotsForLessons } from './draftSnapshotRepository.js';
 
 /**
  * 课时查询：标题按 SQLite 的自然序排列（`2.` 排在 `10.` 前面），
@@ -152,6 +153,8 @@ export class LessonRepository {
   /** 删除课时（连带进度）：同事务，任一失败整批回滚 */
   async delete(id: number): Promise<void> {
     await this.adb().transaction(async (tx) => {
+      // attempts 靠外键级联删除；草稿快照没有外键，必须先按 attempts 清掉（迁移 0032）
+      await purgeDraftSnapshotsForLesson(tx, id);
       await tx.run('DELETE FROM lessons WHERE id = ?', [id]);
       await tx.run('DELETE FROM lesson_progress WHERE lesson_id = ?', [id]);
     });
@@ -240,6 +243,7 @@ export class LessonRepository {
     if (ids.length === 0) return 0;
     const placeholders = ids.map(() => '?').join(',');
     return this.adb().transaction(async (tx) => {
+      await purgeDraftSnapshotsForLessons(tx, ids);
       const removed = (await tx.run(`DELETE FROM lessons WHERE id IN (${placeholders})`, ids)).changes;
       await tx.run(`DELETE FROM lesson_progress WHERE lesson_id IN (${placeholders})`, ids);
       return removed;

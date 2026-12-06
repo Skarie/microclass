@@ -5,6 +5,7 @@
  * 判分口径在 `services/exam-grade`（纯函数），CSV 生成在 `services/exam-report`。
  */
 import type { FastifyInstance } from 'fastify';
+import { AppError } from '@microclass/shared';
 import { requireTeacherOrAdmin, requireUser } from '../http/guards.js';
 import { csvHeaders, toCsv } from '../utils/csv.js';
 import type { Deps } from '../app.js';
@@ -30,10 +31,17 @@ export async function registerExamAttemptRoutes(app: FastifyInstance, deps: Deps
     return { ok: true, ...result };
   });
 
-  /** 我的成绩 */
+  /** 我的成绩；教师/管理员可带 ?userId=<学员 id> 查看学生答卷 */
   app.get('/exams/:id/result', async (req, reply) => {
     const user = requireUser(req, reply);
-    return deps.examService.myResult(user, examIdOf(req));
+    const raw = (req.query as { userId?: string }).userId;
+    let userId: number | undefined;
+    if (raw !== undefined && raw !== '') {
+      if (!/^\d+$/.test(raw)) throw AppError.badRequest('userId 必须是正整数');
+      userId = Number(raw);
+      if (!Number.isSafeInteger(userId) || userId <= 0) throw AppError.badRequest('userId 必须是正整数');
+    }
+    return deps.examService.myResult(user, examIdOf(req), userId === undefined ? undefined : { userId });
   });
 
   /** 成绩单（管理端） */

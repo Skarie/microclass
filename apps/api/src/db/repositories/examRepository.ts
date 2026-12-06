@@ -211,6 +211,11 @@ export class ExamRepository {
     return attempts.findAttempt(this.adb(), examId, userId);
   }
 
+  /** 某学员最近一次作答 + 学生信息（教师查看学生答卷页用） */
+  async findAttemptWithStudent(examId: number, userId: number): Promise<AttemptWithStudent | undefined> {
+    return attempts.findAttemptWithStudent(this.adb(), examId, userId);
+  }
+
   /**
    * 交卷落库（考试）。用**单事务**包住：判分是纯内存计算，落库只有这一条语句，
    * 事务边界显式化是为了「审计只在提交成功后写」——回滚时不能留下「已交卷」审计。

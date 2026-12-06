@@ -79,10 +79,32 @@ export async function attemptCount(adb: AsyncDb, examId: number, userId: number)
   return Number(row?.c ?? 0);
 }
 
-/** 最近一次作答（学习通式"只保留一条成绩"的判重入口） */
+/**
+ * 最近一次作答（学习通式"只保留一条成绩"的判重入口）
+ */
 export async function findAttempt(adb: AsyncDb, examId: number, userId: number): Promise<ExamAttempt | undefined> {
   return adb.get<ExamAttempt>(
     'SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? ORDER BY id DESC LIMIT 1',
+    [examId, userId],
+  );
+}
+
+/**
+ * 某学员最近一次作答 + 学生信息：教师查看学生答卷页时用来显示「谁的答卷」。
+ * 与 findAttempt 同一排序口径（id 倒序取最近一次）。
+ */
+export async function findAttemptWithStudent(
+  adb: AsyncDb,
+  examId: number,
+  userId: number,
+): Promise<AttemptWithStudent | undefined> {
+  return adb.get<AttemptWithStudent>(
+    `SELECT a.*, u.username, u.display_name
+     FROM exam_attempts a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.exam_id = ? AND a.user_id = ?
+     ORDER BY a.id DESC
+     LIMIT 1`,
     [examId, userId],
   );
 }

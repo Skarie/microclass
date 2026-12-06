@@ -1,17 +1,27 @@
 <script setup lang="ts">
 /**
  * 考试成绩复盘页：得分卡 + 逐题回看（作答、参考答案、解析）。
+ *
+ * v7：交卷时保存的草稿可逐题「查看草稿」；教师/管理员通过
+ * `?userId=<学员 id>` 打开学员答卷时同样能看到草稿（入口在成绩单行）。
+ * 单题卡已拆到 ./exam-result/ExamResultQuestion，本页只保留得分卡与列表编排。
  */
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import { api } from '@/api/client';
 import { useAsync } from '@/composables/useAsync';
 import Icon from '@/components/Icon.vue';
 import PageHeader from '@/components/PageHeader.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import AnswerText from '@/components/AnswerText.vue';
-import RichText from '@/components/RichText.vue';
-import type { GradedItem, QuestionType } from '@/api/types';
+import ExamResultQuestion from './exam-result/ExamResultQuestion.vue';
+import { fetchDraftSnapshots, type DraftSnapshotItem } from '@/api/draft';
+import type { GradedItem } from '@/api/types';
+
+interface ExamResultStudent {
+  id: number;
+  username: string;
+  display_name: string;
+}
 
 interface ExamResultResponse {
   attemptId: number;
@@ -23,21 +33,23 @@ interface ExamResultResponse {
   manual: number;
   results: GradedItem[];
   created_at: number;
+  student?: ExamResultStudent;
 }
 
 const route = useRoute();
 const examId = computed(() => Number(route.params.id));
-
-const typeLabel: Record<QuestionType, string> = {
-  single: '单选题',
-  multiple: '多选题',
-  judge: '判断题',
-  fill: '填空题',
-  short: '简答题',
-};
+/** 教师/管理员查看学员答卷：?userId=123（学员自己传别人 id 会被后端 403） */
+const studentId = computed(() => {
+  const raw = route.query.userId;
+  const value = typeof raw === 'string' ? Number(raw) : NaN;
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+});
 
 const { data, loading, run } = useAsync<ExamResultResponse>(() =>
-  api.get<ExamResultResponse>(`/exams/${examId.value}/result`),
+  api.get<ExamResultResponse>(
+    `/exams/${examId.value}/result`,
+    studentId.value ? { userId: studentId.value } : undefined,
+  ),
 );
 
 const results = computed<GradedItem[]>(() => data.value?.results ?? []);
@@ -48,56 +60,36 @@ const percentValue = computed(() => {
 });
 const correctCount = computed(() => results.value.filter((r) => r.correct === true).length);
 const wrongCount = computed(() => results.value.filter((r) => r.correct === false).length);
-
-function optionLabel(index: number): string {
-  return String.fromCharCode(65 + index);
-}
-
-/** 旧版「题目配图」入口：题干里已有内联图片（题库导入的题）时不再重复渲染 */
-function legacyImageUrl(item: { qid: number; image_path?: string; stem: string }): string {
-  if (!item.image_path) return '';
-  if (/!\[[^\]]*\]\(/.test(item.stem)) return '';
-  return `/api/v1/question-images/${item.qid}`;
-}
-
-/** 选项题的作答/答案都是下标串，展示时转成字母 */
-function lettersOf(raw: string): string {
-  if (!raw) return '';
-  return raw
-    .split(',')
-    .map((x) => Number.parseInt(x, 10))
-    .filter((x) => !Number.isNaN(x))
-    .sort((a, b) => a - b)
-    .map((i) => optionLabel(i))
-    .join('');
-}
-
-function givenText(item: GradedItem): string {
-  if (item.type === 'single' || item.type === 'multiple') {
-    const letters = lettersOf(item.given);
-    return letters || '（未作答）';
+const headerTitle = computed(() => (data.value?.student ? '学员答卷' : '考试成绩'));
+const headerDescription = computed(() => {
+  const student = data.value?.student;
+  if (student) {
+    const name = student.display_name || student.username;
+    return `正在查看 ${name}（${student.username}）的答卷：逐题复盘与草稿回看。`;
   }
-  if (item.type === 'judge') {
-    if (item.given === 'T') return '对';
-    if (item.given === 'F') return '错';
-    return '（未作答）';
-  }
-  return item.given || '（未作答）';
+  return '逐题复盘得分与解析；错题可一键加入错题本。';
+});
+
+/** 题号 → 交卷快照；读取失败只影响「查看草稿」入口，不影响成绩展示 */
+const snapshots = ref(new Map<number, DraftSnapshotItem>());
+function draftOf(qid: number): DraftSnapshotItem | null {
+  return snapshots.value.get(qid) ?? null;
 }
 
-function answerText(item: GradedItem): string {
-  if (item.type === 'single' || item.type === 'multiple') {
-    const letters = lettersOf(item.answer);
-    return letters ? `${letters}（${item.answer}）` : item.answer;
-  }
-  if (item.type === 'judge') return item.answer === 'T' ? '对' : item.answer === 'F' ? '错' : item.answer;
-  return item.answer;
-}
-
-function isRightOption(item: GradedItem, index: number): boolean {
-  if (item.type !== 'single' && item.type !== 'multiple') return false;
-  return item.answer.split(',').includes(String(index));
-}
+watch(
+  () => data.value?.attemptId,
+  async (attemptId) => {
+    snapshots.value = new Map();
+    if (!attemptId) return;
+    try {
+      const items = await fetchDraftSnapshots('exam', attemptId);
+      snapshots.value = new Map(items.map((item) => [item.questionId, item]));
+    } catch {
+      /* 只读增强：接口失败时安静降级，不弹 toast 打扰复盘 */
+    }
+  },
+  { immediate: true },
+);
 
 function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
@@ -106,18 +98,6 @@ function formatDuration(seconds: number): string {
 
 function formatTime(ms: number): string {
   return new Date(ms * 1000).toLocaleString('zh-CN');
-}
-
-function resultBadgeClass(item: GradedItem): string {
-  if (item.correct === true) return 'mc-badge--success';
-  if (item.correct === false) return 'mc-badge--danger';
-  return 'mc-badge--warning';
-}
-
-function resultBadgeText(item: GradedItem): string {
-  if (item.correct === true) return '正确';
-  if (item.correct === false) return '错误';
-  return '待自评';
 }
 </script>
 
@@ -139,12 +119,16 @@ function resultBadgeText(item: GradedItem): string {
 
   <section v-else class="result mc-col">
     <PageHeader
-      title="考试成绩"
-      description="逐题复盘得分与解析；错题可一键加入错题本。"
+      :title="headerTitle"
+      :description="headerDescription"
       icon="stats"
-      :breadcrumb="[{ label: '课程大厅', to: '/' }, { label: '考试成绩' }]"
+      :breadcrumb="[{ label: '课程大厅', to: '/' }, { label: headerTitle }]"
     >
       <template #actions>
+        <RouterLink v-if="data.student" class="mc-btn mc-btn--sm" :to="{ name: 'admin-exams' }">
+          <Icon name="arrow-left" :size="16" />
+          返回成绩单
+        </RouterLink>
         <RouterLink class="mc-btn mc-btn--sm" :to="{ name: 'wrong-book' }">
           <Icon name="wrong" :size="16" />
           查看错题本
@@ -213,58 +197,13 @@ function resultBadgeText(item: GradedItem): string {
     />
 
     <ol v-else class="qlist">
-      <li v-for="(item, index) in results" :key="item.qid" class="question mc-card">
-        <div class="question__head">
-          <span class="question__index">{{ index + 1 }}</span>
-          <span class="mc-badge">{{ typeLabel[item.type] }}</span>
-          <RichText class="question__stem" :text="item.stem" />
-          <span class="mc-badge" :class="resultBadgeClass(item)">{{ resultBadgeText(item) }}</span>
-        </div>
-
-        <img
-          v-if="legacyImageUrl(item)"
-          class="question__image"
-          :src="legacyImageUrl(item)"
-          :alt="`第 ${index + 1} 题配图`"
-          loading="lazy"
-        />
-
-        <div v-if="item.type === 'single' || item.type === 'multiple'" class="options">
-          <div
-            v-for="(opt, oi) in item.options"
-            :key="oi"
-            class="option"
-            :class="{ 'option--right': isRightOption(item, oi) }"
-          >
-            <span class="option__label">{{ optionLabel(oi) }}</span>
-            <RichText class="option__text" inline :text="opt" />
-          </div>
-        </div>
-
-        <div class="answer">
-          <div class="mc-row mc-row--wrap answer__row">
-            <span class="mc-muted">你的作答：</span>
-            <span class="mc-mono" :class="item.correct === true ? 'answer__correct' : 'answer__given'">
-              {{ givenText(item) }}
-            </span>
-          </div>
-          <div class="mc-row mc-row--wrap answer__row">
-            <span class="mc-muted">参考答案：</span>
-            <span class="answer__correct">
-              <AnswerText
-                v-if="(item.type === 'fill' || item.type === 'short') && item.answer"
-                :answer="item.answer"
-                :type="item.type"
-              />
-              <template v-else>{{ answerText(item) }}</template>
-            </span>
-          </div>
-          <div v-if="item.analysis" class="answer__analysis">
-            <span>解析：</span><RichText inline :text="item.analysis" />
-          </div>
-          <p v-if="item.correct === null" class="mc-muted answer__manual">简答题不自动判分，请对照参考答案自评。</p>
-        </div>
-      </li>
+      <ExamResultQuestion
+        v-for="(item, index) in results"
+        :key="item.qid"
+        :item="item"
+        :index="index"
+        :draft="draftOf(item.qid)"
+      />
     </ol>
   </section>
 </template>
@@ -381,119 +320,6 @@ function resultBadgeText(item: GradedItem): string {
   display: flex;
   flex-direction: column;
   gap: var(--mc-space-4);
-}
-
-.question {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mc-space-3);
-  padding: var(--mc-space-5);
-}
-
-.question__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--mc-space-3);
-}
-
-.question__index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: var(--mc-radius-sm);
-  background: var(--mc-primary-soft);
-  color: var(--mc-primary-fg);
-  font-size: var(--mc-text-xs);
-  font-weight: var(--mc-font-bold);
-}
-
-.question__stem {
-  flex: 1;
-  font-size: var(--mc-text-md);
-  font-weight: var(--mc-font-medium);
-  white-space: pre-wrap;
-}
-
-.question__image {
-  max-width: 100%;
-  max-height: 320px;
-  align-self: flex-start;
-  border-radius: var(--mc-radius);
-  border: 1px solid var(--mc-border);
-}
-
-.options {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mc-space-2);
-}
-
-.option {
-  display: flex;
-  align-items: center;
-  gap: var(--mc-space-3);
-  padding: var(--mc-space-3) var(--mc-space-4);
-  border: 1px solid var(--mc-border);
-  border-radius: var(--mc-radius);
-}
-
-.option--right {
-  border-color: var(--mc-success);
-  background: var(--mc-success-soft);
-}
-
-.option__label {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border-radius: var(--mc-radius-pill);
-  background: var(--mc-bg-sunken);
-  font-size: var(--mc-text-xs);
-  font-weight: var(--mc-font-semibold);
-}
-
-.option__text {
-  font-size: var(--mc-text-base);
-}
-
-.answer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--mc-space-1);
-  padding: var(--mc-space-3) var(--mc-space-4);
-  border-radius: var(--mc-radius);
-  background: var(--mc-bg-sunken);
-  font-size: var(--mc-text-sm);
-}
-
-.answer__row {
-  gap: var(--mc-space-2);
-}
-
-.answer__correct {
-  color: var(--mc-success-fg);
-  font-weight: var(--mc-font-semibold);
-}
-
-.answer__given {
-  color: var(--mc-text);
-}
-
-.answer__analysis {
-  margin: var(--mc-space-1) 0 0;
-  color: var(--mc-text-secondary);
-  white-space: pre-wrap;
-}
-
-.answer__manual {
-  margin: var(--mc-space-1) 0 0;
-  font-size: var(--mc-text-xs);
 }
 
 @media (max-width: 900px) {

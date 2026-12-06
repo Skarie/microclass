@@ -24,6 +24,7 @@ import { registerQuestionConflictRoutes } from './questionConflicts.js';
 import { registerDifficultyRoutes } from './difficulty.js';
 import { registerPaperRoutes } from './paper.js';
 import { registerQuizRoutes } from './quiz.js';
+import { registerDraftSnapshotRoutes } from './draftSnapshots.js';
 import { registerExamRoutes } from './exams.js';
 import { registerNoteRoutes, registerStatsRoutes } from './stats.js';
 import { registerAnalyticsRoutes } from './analytics.js';
@@ -55,6 +56,7 @@ export async function registerRoutes(app: FastifyInstance, deps: Deps): Promise<
       await registerDifficultyRoutes(v1, deps);
       await registerPaperRoutes(v1, deps);
       await registerQuizRoutes(v1, deps);
+      await registerDraftSnapshotRoutes(v1, deps);
       await registerExamRoutes(v1, deps);
       await registerStatsRoutes(v1, deps);
       await registerAnalyticsRoutes(v1, deps);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router';
 import EmptyState from '@/components/EmptyState.vue';
 import Icon from '@/components/Icon.vue';
 import MetricBar from '@/components/MetricBar.vue';
@@ -102,6 +103,7 @@ const emit = defineEmits<{
                 <th>结果</th>
                 <th>用时</th>
                 <th>交卷时间</th>
+                <th>答卷</th>
               </tr>
             </thead>
             <tbody>
@@ -116,6 +118,15 @@ const emit = defineEmits<{
                 </td>
                 <td>{{ formatSeconds(row.used_seconds) }}</td>
                 <td class="mc-muted">{{ formatTime(row.created_at) }}</td>
+                <td>
+                  <RouterLink
+                    class="mc-btn mc-btn--sm"
+                    :to="{ name: 'exam-result', params: { id: exam.id }, query: { userId: row.user_id } }"
+                    :aria-label="`查看 ${row.display_name || row.username} 的答卷`"
+                  >
+                    查看答卷
+                  </RouterLink>
+                </td>
               </tr>
             </tbody>
           </table>

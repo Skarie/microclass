@@ -7,8 +7,8 @@ import QuizDraftOverlay from './QuizDraftOverlay.vue';
 import QuizDraftToggle from './QuizDraftToggle.vue';
 import QuizQuestionCard from './QuizQuestionCard.vue';
 import { useQuizDraft } from '@/composables/use-quiz-draft';
-import { provideDraft } from '@/composables/use-draft-context';
-import { provideDraftMath } from '@/composables/use-draft-math-context';
+import { provideDraft, type DraftStore } from '@/composables/use-draft-context';
+import { provideDraftMath, type DraftMathStore } from '@/composables/use-draft-math-context';
 import { useDraftMath } from '@/composables/use-draft-math';
 import { useQuizHotkeys } from '@/composables/use-quiz-hotkeys';
 import type { QuizFlowState } from '@/composables/use-quiz-flow';
@@ -33,7 +33,11 @@ const props = withDefaults(
   { mode: 'quiz', showCount: true, showMark: true, draft: false },
 );
 
-const emit = defineEmits<{ 'draft-open-change': [open: boolean] }>();
+const emit = defineEmits<{
+  'draft-open-change': [open: boolean];
+  /** 把本页唯一的草稿/数学 store 交给页面：交卷时采集快照用 */
+  'draft-stores': [draft: DraftStore, math: DraftMathStore];
+}>();
 
 const drawerOpen = ref(false);
 const sheetOpen = ref(true);
@@ -63,7 +67,9 @@ const currentGraded = computed(() => (current.value ? props.flow.gradedOf(curren
 const draftStore = provideDraft(useQuizDraft());
 const { open: draftOpen, select: selectDraft } = draftStore;
 /* 数学画板与草稿共享 strokes：几何对象就是 kind=math-* 的笔画 */
-provideDraftMath(useDraftMath(draftStore));
+const mathStore = provideDraftMath(useDraftMath(draftStore));
+/* 页面（练习/考试）需要同一份 store 在交卷后采集快照：创建时一次性交出去 */
+emit('draft-stores', draftStore, mathStore);
 
 /** 批注中题卡整体禁用：画布挡住指针 + disabled 挡住 Tab，双保险 */
 const cardDisabled = computed(() => Boolean(currentGraded.value) || draftOpen.value);

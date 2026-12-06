@@ -144,10 +144,27 @@ export function buildPaperHtml(exam: Exam, rows: PaperRow[], overrides?: Partial
   });
 }
 
-export type MyResult = ExamSubmitResult & { created_at: number; answersHidden?: boolean };
+export interface ExamStudentInfo {
+  id: number;
+  username: string;
+  display_name: string;
+}
 
-/** 我的成绩（含逐题结果，便于复盘） */
-export function buildMyResult(exam: Exam, attempt: ExamAttempt, paperRows: PaperRow[], viewer: User): MyResult {
+export type MyResult = ExamSubmitResult & {
+  created_at: number;
+  answersHidden?: boolean;
+  /** 教师/管理员查看学员答卷时带回学生信息（本人查看时缺省） */
+  student?: ExamStudentInfo;
+};
+
+/** 我的成绩（含逐题结果，便于复盘）；教师查看学员答卷时多带一份学生信息 */
+export function buildMyResult(
+  exam: Exam,
+  attempt: ExamAttempt,
+  paperRows: PaperRow[],
+  viewer: User,
+  student?: ExamStudentInfo,
+): MyResult {
   const need = Math.ceil((attempt.total * exam.pass_score) / 100);
   const stored = safeParseResults(attempt.answers);
   // 新数据只存四元组，按（已缓存的）卷面补全题干/选项/解析；老数据本身完整则原样用
@@ -183,6 +200,7 @@ export function buildMyResult(exam: Exam, attempt: ExamAttempt, paperRows: Paper
     manual: results.filter((r) => r.correct === null).length,
     results: hideAnswers ? results.map((r) => ({ ...r, answer: '', analysis: '' })) : results,
     ...(hideAnswers ? { answersHidden: true } : {}),
+    ...(student ? { student } : {}),
     created_at: attempt.created_at,
   };
 }

@@ -192,6 +192,17 @@ export function useQuizDraft() {
     board.value = !board.value;
   }
 
+  /**
+   * 交卷采集入口：所有有笔画的题（题号升序），交给 `use-draft-snapshot` 组装快照。
+   * 空题不返回——不要给结果页造「有草稿但一片空白」的按钮。
+   */
+  function snapshotEntries(): { questionId: number; strokes: DraftStroke[] }[] {
+    return [...byQuestion.value.entries()]
+      .filter(([, list]) => list.length > 0)
+      .sort(([a], [b]) => a - b)
+      .map(([questionId, list]) => ({ questionId, strokes: list }));
+  }
+
   function toggleGrid(): void {
     grid.value = !grid.value;
   }
@@ -253,6 +264,7 @@ export function useQuizDraft() {
     finishCurve,
     cancelCurve,
     addText,
+    snapshotEntries,
     setView: viewState.setView,
     resetView: viewState.resetView,
     toggleBoard,

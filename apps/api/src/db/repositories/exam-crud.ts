@@ -14,6 +14,7 @@
 import type { Exam } from '@microclass/shared';
 import type { AsyncDb } from '../async.js';
 import type { ExamAttempt, ExamInput, ExamWithStats } from './exam-types.js';
+import { purgeDraftSnapshotsForExam } from './draftSnapshotRepository.js';
 
 const SELECT_EXAM = 'SELECT * FROM exams WHERE id = ?';
 
@@ -132,5 +133,9 @@ export async function setStructure(
 }
 
 export async function remove(adb: AsyncDb, id: number): Promise<void> {
-  await adb.run('DELETE FROM exams WHERE id = ?', [id]);
+  // exam_attempts 靠外键级联删除；草稿快照没有外键（同表挂 quiz/exam），删除前先按成绩清掉（迁移 0032）
+  await adb.transaction(async (tx) => {
+    await purgeDraftSnapshotsForExam(tx, id);
+    await tx.run('DELETE FROM exams WHERE id = ?', [id]);
+  });
 }
