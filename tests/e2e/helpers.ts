@@ -124,7 +124,7 @@ export async function seedViaApi(
 export async function seedImageLesson(
   request: APIRequestContext,
   options?: { suffix?: string },
-): Promise<{ lessonId: number; questionIds: number[] }> {
+): Promise<{ lessonId: number; questionIds: number[]; bankId: number }> {
   const suffix = options?.suffix ?? '';
   const login = await request.post('/api/v1/auth/login', { data: ADMIN });
   expect(login.ok(), '管理员登录应成功').toBeTruthy();
@@ -167,5 +167,35 @@ export async function seedImageLesson(
     questionIds.push(questionId);
   }
 
-  return { lessonId, questionIds };
+  return { lessonId, questionIds, bankId };
+}
+
+/**
+ * 追加一道「题干里嵌图」的题：正文走 `![](...)`，渲染成 `.rich` 里的 `.rich-img`。
+ * 移动题图的老 bug 就出在这类图上：`.rich { overflow-x: auto }` 会把 translate 出去的图裁掉。
+ */
+export async function seedRichImageQuestion(
+  request: APIRequestContext,
+  bankId: number,
+  options?: { suffix?: string },
+): Promise<{ questionId: number; mediaUrl: string }> {
+  const suffix = options?.suffix ?? '';
+  const imageBuffer = fs.readFileSync(path.resolve(import.meta.dirname, '../../apps/web/public/logo.png'));
+  const media = await request.post('/api/v1/question-media', {
+    multipart: { file: { name: 'stem.png', mimeType: 'image/png', buffer: imageBuffer } },
+  });
+  expect(media.ok(), `上传题干图失败：${await media.text()}`).toBeTruthy();
+  const mediaUrl = ((await media.json()) as { url: string }).url;
+  const question = await request.post(`/api/v1/banks/${bankId}/questions`, {
+    data: {
+      bankId,
+      type: 'single',
+      stem: `如图，阴影部分的面积是？${suffix}\n\n![](${mediaUrl})`,
+      options: ['12', '16', '20'],
+      answer: 'B',
+    },
+  });
+  expect(question.ok(), `创建题干嵌图题失败：${await question.text()}`).toBeTruthy();
+  const questionId = ((await question.json()) as { id: number }).id;
+  return { questionId, mediaUrl };
 }

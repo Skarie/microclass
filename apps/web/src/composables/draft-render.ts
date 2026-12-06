@@ -1,4 +1,12 @@
-import { ERASER_BRUSH_PX, catmullRomSegments, kindOf, normalizedRect, radiusPx, type DraftBox } from './draft-geometry';
+import {
+  ERASER_BRUSH_PX,
+  TEXT_FONT_SIZE_DEFAULT,
+  catmullRomSegments,
+  kindOf,
+  normalizedRect,
+  radiusPx,
+  type DraftBox,
+} from './draft-geometry';
 import type { DraftInk, DraftPoint, DraftStroke } from './use-quiz-draft';
 
 /**
@@ -14,6 +22,9 @@ import type { DraftInk, DraftPoint, DraftStroke } from './use-quiz-draft';
 export const INK_WIDTH = 4;
 /** 整笔擦除的命中半径（CSS px） */
 export const ERASE_RADIUS = 12;
+/** 文字字体：与界面一致的系统字体栈，canvas 不认 CSS 变量，只能写全 */
+export const DRAFT_FONT_FAMILY =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 export { ERASER_BRUSH_PX };
 
 const INK_VARS: Record<DraftInk, string> = {
@@ -130,6 +141,19 @@ export function drawStroke(
       traceFree(ctx, stroke.points, box);
       ctx.stroke();
     }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'text') {
+    const fontSize = stroke.fontSize ?? TEXT_FONT_SIZE_DEFAULT;
+    const at = px(start, box);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.font = `600 ${fontSize}px ${DRAFT_FONT_FAMILY}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(stroke.text ?? '', at.x, at.y);
     ctx.restore();
     return;
   }

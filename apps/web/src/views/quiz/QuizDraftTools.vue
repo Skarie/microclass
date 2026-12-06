@@ -5,17 +5,18 @@ import type { DraftTool } from '@/composables/use-quiz-draft';
 import type { IconName } from '@/components/icons';
 
 /**
- * 绘图工具组：7 个工具一条横排。
+ * 绘图工具组：8 个工具一条横排（文字工具插在画笔后面，快捷键 T）。
  *
  * 为什么拆出来：工具条第四版要塞下笔宽、橡皮模式、曲线提示，主文件快 300 行了；
  * 工具组只关心「选中哪个工具」，与撤销/白板/退出无关，独立后两侧都好维护。
  *
- * 快捷键只写在 title 里（aria-label 保持干净）：B/E/L/R/C/M 与 overlay 的键盘处理一致。
+ * 快捷键只写在 title 里（aria-label 保持干净）：B/T/E/L/R/C/M 与 overlay 的键盘处理一致。
  */
 const { tool, setTool } = useDraft();
 
 const TOOLS: { value: DraftTool; label: string; icon: IconName; key?: string }[] = [
   { value: 'pen', label: '画笔', icon: 'pen-line', key: 'B' },
+  { value: 'text', label: '文字', icon: 'text', key: 'T' },
   { value: 'line', label: '直线', icon: 'line', key: 'L' },
   { value: 'rect', label: '矩形', icon: 'square', key: 'R' },
   { value: 'circle', label: '圆', icon: 'circle', key: 'C' },
@@ -61,6 +62,13 @@ function hintOf(item: (typeof TOOLS)[number]): string {
 }
 
 @media (max-width: 1023px) {
+  /* 8 个 44px 工具正好铺满 390 一行：间距收到 0，图标仍在 44 热区中心 */
+  .draft-tools {
+    justify-content: space-between;
+    gap: 0;
+    width: 100%;
+  }
+
   .draft-tools__btn.mc-btn--icon {
     width: var(--mc-touch-target-mobile);
     height: var(--mc-touch-target-mobile);

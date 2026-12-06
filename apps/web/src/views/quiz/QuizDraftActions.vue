@@ -2,16 +2,20 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import Icon from '@/components/Icon.vue';
 import { useDraft } from '@/composables/use-draft-context';
+import { useDraftExport } from '@/composables/use-draft-export';
 import type { IconName } from '@/components/icons';
 
 /**
- * 编辑与视图动作：撤销 / 重做 / 清空 / 白板。
+ * 编辑、纸面与导出动作：撤销 / 重做 / 清空 / 白板 / 网格 / 导出 PNG。
  *
  * 清空做行内二次确认（3 秒内再点一次），不弹原生 confirm，也不打断手写；
  * 批注层没有「保存」概念，清空是唯一破坏性操作，二次确认比撤销更早拦住误触。
- * aria-pressed 只给白板（开关），其余是即时动作。
+ * 网格只在白板下出现（透明批注层开网格会盖住题目，没有意义）。
+ * 导出走 `useDraftExport`：从 strokes 重新合成，不带网格/选中框/缩放。
+ * aria-pressed 只给白板与网格（开关），其余是即时动作。
  */
-const { board, canUndo, canRedo, hasInk, currentId, toggleBoard, undo, redo, clear } = useDraft();
+const { board, grid, canUndo, canRedo, hasInk, currentId, toggleBoard, toggleGrid, undo, redo, clear } = useDraft();
+const { exporting, exportPng } = useDraftExport();
 
 const armed = ref(false);
 let timer: number | undefined;
@@ -92,6 +96,29 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
       <Icon class="draft-actions__glyph" :name="boardIcon" :size="14" />
       <span class="draft-actions__label">白板</span>
     </button>
+    <button
+      v-if="board"
+      class="mc-btn mc-btn--ghost mc-btn--sm draft-actions__btn"
+      type="button"
+      aria-label="白板网格"
+      title="显示 / 隐藏 24px 方格（不参与导出）"
+      :aria-pressed="grid"
+      @click="toggleGrid"
+    >
+      <Icon class="draft-actions__glyph" name="grid" :size="14" />
+      <span class="draft-actions__label">网格</span>
+    </button>
+    <button
+      class="mc-btn mc-btn--ghost mc-btn--sm draft-actions__btn"
+      type="button"
+      aria-label="导出 PNG"
+      title="导出当前题草稿为 PNG（网格不导出）"
+      :disabled="!hasInk || exporting"
+      @click="exportPng"
+    >
+      <Icon class="draft-actions__glyph" name="download" :size="14" />
+      <span class="draft-actions__label">导出</span>
+    </button>
   </div>
 </template>
 
@@ -103,10 +130,16 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
 }
 
 .draft-actions__label {
+  /* 六个动作 + 缩放 + 退出要挤进桌面一行：文字收起，靠 aria-label / title 表达 */
+  display: none;
   font-size: var(--mc-text-xs);
 }
 
-/* 白板是开关：选中态主色底，不靠颜色单独表达 */
+.draft-actions__btn {
+  padding: 0 var(--mc-space-2);
+}
+
+/* 白板 / 网格是开关：选中态主色底，不靠颜色单独表达 */
 .draft-actions__btn[aria-pressed='true'] {
   border-color: var(--mc-primary-border);
   background: var(--mc-primary-soft);
@@ -118,13 +151,7 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
   color: var(--mc-danger-fg);
 }
 
-/* 1024~1279 放不下四个带文字的动作：只留图标，文案走 aria-label/title */
-@media (max-width: 1279px) {
-  .draft-actions__label {
-    display: none;
-  }
-}
-
+/* 1024~1279 放不下六个动作带文字：文案已统一收起，走 aria-label / title */
 @media (max-width: 1023px) {
   .draft-actions__btn {
     width: var(--mc-touch-target-mobile);

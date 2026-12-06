@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { resetDraftMemory } from '../src/composables/draft-memory';
 import { DRAFT_HISTORY_LIMIT, useQuizDraft, type DraftStroke } from '../src/composables/use-quiz-draft';
+
+/** 工具记忆是模块级会话状态：每个用例从默认值开始，避免用例间互相影响 */
+beforeEach(() => resetDraftMemory());
 
 const stroke = (n: number): DraftStroke => ({
   points: [
@@ -360,6 +364,110 @@ describe('草稿：移动题图', () => {
     draft.close();
     expect(draft.imageShiftOf(1, 0)).toEqual({ dx: 12, dy: 8, scale: 1.2 });
     expect(draft.strokes.value).toHaveLength(1);
+  });
+});
+
+describe('草稿：文字标注', () => {
+  it('落字是一个 kind=text 的笔画：带内容 / 字号 / 墨色，可撤销可重做', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.setInk('red');
+    const created = draft.addText({ x: 0.2, y: 0.3 }, '  面积=12  ', 24, 'red');
+    expect(created?.kind).toBe('text');
+    expect(created?.text).toBe('面积=12');
+    expect(created?.fontSize).toBe(24);
+    expect(created?.ink).toBe('red');
+    expect(created?.points).toEqual([{ x: 0.2, y: 0.3 }]);
+    expect(draft.strokes.value).toHaveLength(1);
+    draft.undo(1);
+    expect(draft.strokes.value).toEqual([]);
+    draft.redo(1);
+    expect(draft.strokes.value[0]?.text).toBe('面积=12');
+  });
+
+  it('空白文字不落字；字号默认 18，可切 14/24', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    expect(draft.fontSize.value).toBe(18);
+    expect(draft.addText({ x: 0.1, y: 0.1 }, '   ', 18, 'black')).toBeNull();
+    expect(draft.strokes.value).toHaveLength(0);
+    draft.setFontSize(14);
+    expect(draft.fontSize.value).toBe(14);
+    draft.setFontSize(24);
+    expect(draft.fontSize.value).toBe(24);
+  });
+
+  it('拖动中间帧 replaceTransient 不进历史，松手 replaceFrom 只补一步', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    const created = draft.addText({ x: 0.1, y: 0.1 }, 'A', 18, 'black');
+    expect(created).not.toBeNull();
+    const before = draft.strokes.value;
+    draft.replaceTransient(1, [{ ...created!, points: [{ x: 0.4, y: 0.4 }] }]);
+    expect(draft.strokes.value[0]?.points[0]?.x).toBeCloseTo(0.4);
+    draft.replaceFrom(1, before, draft.strokes.value);
+    draft.undo(1);
+    expect(draft.strokes.value[0]?.points[0]?.x).toBeCloseTo(0.1);
+  });
+});
+
+describe('草稿：工具记忆（会话级）', () => {
+  it('新 store 继承上次工具 / 颜色 / 笔宽 / 橡皮模式 / 字号；reset 后回默认', () => {
+    const first = useQuizDraft();
+    first.setTool('text');
+    first.setInk('blue');
+    first.setWidth('thick');
+    first.setEraseMode('pixel');
+    first.setFontSize(24);
+    const second = useQuizDraft();
+    expect(second.tool.value).toBe('text');
+    expect(second.ink.value).toBe('blue');
+    expect(second.width.value).toBe('thick');
+    expect(second.eraseMode.value).toBe('pixel');
+    expect(second.fontSize.value).toBe(24);
+    resetDraftMemory();
+    const fresh = useQuizDraft();
+    expect(fresh.tool.value).toBe('pen');
+    expect(fresh.ink.value).toBe('black');
+    expect(fresh.width.value).toBe('medium');
+    expect(fresh.eraseMode.value).toBe('stroke');
+    expect(fresh.fontSize.value).toBe(18);
+  });
+
+  it('切题不重置工具，视图复位', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.setTool('text');
+    draft.setInk('green');
+    draft.setView({ zoom: 2, panX: 12, panY: -8 });
+    draft.select(2);
+    expect(draft.tool.value).toBe('text');
+    expect(draft.ink.value).toBe('green');
+    expect(draft.view.value).toEqual({ zoom: 1, panX: 0, panY: 0 });
+  });
+});
+
+describe('草稿：白板网格与视图', () => {
+  it('网格开关只改纸面状态，不碰笔画、不占撤销步', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.replace(1, [stroke(1)]);
+    expect(draft.grid.value).toBe(false);
+    draft.toggleGrid();
+    expect(draft.grid.value).toBe(true);
+    expect(draft.strokes.value).toHaveLength(1);
+    draft.toggleGrid();
+    expect(draft.grid.value).toBe(false);
+    expect(draft.strokes.value).toHaveLength(1);
+  });
+
+  it('关闭批注层复位缩放/平移', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.setView({ zoom: 3, panX: 40, panY: 20 });
+    expect(draft.zoom.value).toBe(3);
+    draft.close();
+    expect(draft.view.value).toEqual({ zoom: 1, panX: 0, panY: 0 });
   });
 });
 

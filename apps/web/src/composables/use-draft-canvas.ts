@@ -1,14 +1,23 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { hitStroke, type DraftBox } from './draft-geometry';
-import { ERASE_RADIUS, ERASER_BRUSH_PX, drawAnchors, drawStroke, inkColor, readInkPalette } from './draft-render';
+import { ERASE_RADIUS, ERASER_BRUSH_PX, readInkPalette } from './draft-render';
+import { renderScene } from './draft-scene';
+import { screenToDraft } from './draft-view';
+import { useDraftCurve } from './use-draft-curve';
+import { useDraftGesture } from './use-draft-gesture';
+import { useDraftText } from './use-draft-text';
 import type { DraftPoint, DraftStroke, DraftTool } from './use-quiz-draft';
 import type { DraftStore } from './use-draft-context';
 
 /**
  * Canvas 2D 画板的指针交互：自由笔 / 直线 / 矩形 / 圆 / 曲线 / 橡皮（整笔、局部）、
- * 窗口缩放重绘、高 DPI。坐标全部存归一化值，窗口变化、切白板放大后重绘即可保住笔迹。
- * 笔画真源在 use-quiz-draft 的 Map 里，这里只持有「当前这一笔」的临时状态；
- * 曲线例外：未完成锚点存在 store 里（工具条要显示已放点数并支持完成/取消）。
+ * 文字标注、视图缩放平移、窗口缩放重绘、高 DPI。
+ *
+ * 坐标全部存归一化值（相对未缩放画布），渲染时先套视图变换；落笔时按逆变换映射，
+ * 所以缩放、平移、切白板、改窗口大小都不会让笔迹跑位。
+ *
+ * 这一层只做「调度」：曲线在 `use-draft-curve`、手势在 `use-draft-gesture`、
+ * 文字在 `use-draft-text`，各自独立可测，主画布保持在一屏能读完的长度。
  */
 
 interface DraftCanvasOptions {
@@ -17,11 +26,8 @@ interface DraftCanvasOptions {
   store: DraftStore;
 }
 
-/** 拖拽类工具 → 笔画类型（pen 走自由笔迹；curve / eraser 单独处理） */
+/** 拖拽类工具 → 笔画类型（pen 走自由笔迹；curve / eraser / text 单独处理） */
 const SHAPE_OF: Partial<Record<DraftTool, DraftStroke['kind']>> = { line: 'line', rect: 'rect', circle: 'circle' };
-/** 双击判定窗口（毫秒）与两次点击的距离阈值（归一化） */
-const DOUBLE_TAP_MS = 320;
-const DOUBLE_TAP_GAP = 0.02;
 
 export function useDraftCanvas(options: DraftCanvasOptions) {
   const { store } = options;
@@ -32,13 +38,8 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
   const preview = ref<DraftStroke | null>(null);
   /** 局部擦除的临时轨迹：松手后作为 kind=erase 的笔画提交 */
   const erasePreview = ref<DraftStroke | null>(null);
-  /** 曲线的指针悬停位置：只用于实时预览，不落笔 */
-  const hover = ref<DraftPoint | null>(null);
   /** 本次整笔擦命中的笔画（按对象引用），松手后一次性提交 */
   const erased = new Set<DraftStroke>();
-  let observer: ResizeObserver | null = null;
-  let lastTapAt = 0;
-  let lastTapPoint: DraftPoint | null = null;
 
   function box(): DraftBox | null {
     const rect = options.canvas.value?.getBoundingClientRect();
@@ -51,23 +52,26 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     const ctx = el?.getContext('2d');
     const size = box();
     if (!el || !ctx || !size) return;
-    ctx.clearRect(0, 0, size.width, size.height);
+    const style = getComputedStyle(el);
     const palette = readInkPalette(el);
-    for (const stroke of store.strokes.value) {
-      if (erased.has(stroke)) continue;
-      drawStroke(ctx, stroke, size, inkColor(palette, stroke.ink));
-    }
-    const active = preview.value;
-    if (active && !erased.has(active)) drawStroke(ctx, active, size, inkColor(palette, active.ink));
-    if (erasePreview.value) drawStroke(ctx, erasePreview.value, size, inkColor(palette));
-    const anchors = store.curvePoints.value;
-    if (anchors.length > 0) {
-      const points = hover.value ? [...anchors, hover.value] : anchors;
-      const ink = inkColor(palette, store.ink.value);
-      const kind = points.length > 1 ? 'curve' : 'free';
-      drawStroke(ctx, { points, kind, ink: store.ink.value, width: store.inkWidth.value }, size, ink);
-      drawAnchors(ctx, anchors, size, ink);
-    }
+    renderScene(ctx, {
+      size,
+      view: store.view.value,
+      palette,
+      strokes: store.strokes.value,
+      board: store.board.value,
+      grid: store.grid.value,
+      gridColor: style.getPropertyValue('--mc-paper-fg').trim() || palette.black,
+      selectedColor: style.getPropertyValue('--mc-primary').trim() || palette.black,
+      erased,
+      preview: preview.value,
+      erasePreview: erasePreview.value,
+      curveAnchors: store.curvePoints.value,
+      curveHover: curve.hover.value,
+      curveInk: store.ink.value,
+      curveWidth: store.inkWidth.value,
+      selected: text.selected.value,
+    });
   }
 
   function resize(): void {
@@ -89,7 +93,16 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
-    return { x: (event.clientX - rect.left) / rect.width, y: (event.clientY - rect.top) / rect.height };
+    return screenToDraft(event.clientX, event.clientY, rect, store.view.value);
+  }
+
+  function cancelStroke(): void {
+    drawing.value = false;
+    wholeErase.value = false;
+    erased.clear();
+    preview.value = null;
+    erasePreview.value = null;
+    render();
   }
 
   function eraseAt(point: DraftPoint): void {
@@ -108,39 +121,32 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     if (changed) render();
   }
 
-  /** 曲线：点一下加一个锚点；双击（鼠标 detail≥2 或 320ms 内原地再点）结束 */
-  function curveTap(event: PointerEvent, point: DraftPoint): void {
-    const now = performance.now();
-    const last = lastTapPoint;
-    const near = last ? Math.hypot(point.x - last.x, point.y - last.y) < DOUBLE_TAP_GAP : false;
-    const isDouble = event.detail >= 2 || (near && now - lastTapAt < DOUBLE_TAP_MS);
-    lastTapAt = now;
-    lastTapPoint = point;
-    if (isDouble && store.curvePoints.value.length >= 2) {
-      hover.value = null;
-      store.finishCurve();
-      render();
-      return;
-    }
-    const anchors = store.curvePoints.value;
-    const tail = anchors[anchors.length - 1];
-    if (tail && Math.hypot(point.x - tail.x, point.y - tail.y) < 0.0005) return;
-    store.addCurvePoint(point);
-    hover.value = point;
-    render();
-  }
+  const text = useDraftText({ canvas: options.canvas, store });
+  const curve = useDraftCurve({ store, render });
+  const gesture = useDraftGesture({ canvas: options.canvas, store, onInterrupt: cancelStroke });
 
   function down(event: PointerEvent): void {
+    // 手势优先：双指 / 空格拖 / 中键拖会打断刚开始的笔画
+    if (gesture.begin(event)) {
+      if (drawing.value) cancelStroke();
+      return;
+    }
     if (drawing.value) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const point = pointOf(event);
     if (!point) return;
+    if (text.down(event, point)) {
+      // 文字输入框在 pointerdown 的微任务里挂载并聚焦；必须阻止浏览器默认的
+      // 「聚焦到 tabindex=0 的画布层」，否则输入框刚聚焦就被 stage 抢走（表现为闪一下消失）
+      event.preventDefault();
+      return;
+    }
     const tool = store.tool.value;
     // 移动题图：画布不落笔，图片拖动由 QuizDraftImageMover 在画布上做命中转发
     if (tool === 'move') return;
     event.preventDefault();
     if (tool === 'curve') {
-      curveTap(event, point);
+      curve.tap(event, point);
       return;
     }
     options.canvas.value?.setPointerCapture(event.pointerId);
@@ -165,14 +171,13 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
   }
 
   function move(event: PointerEvent): void {
+    if (gesture.move(event)) return;
     const point = pointOf(event);
     if (!point) return;
+    if (text.move(event, point)) return;
     if (!drawing.value) {
       // 曲线没按住也在预览：指针移到哪，最后一段就跟到哪
-      if (store.tool.value === 'curve' && store.curvePoints.value.length > 0) {
-        hover.value = point;
-        render();
-      }
+      if (store.tool.value === 'curve' && store.curvePoints.value.length > 0) curve.hoverAt(point);
       return;
     }
     if (wholeErase.value) {
@@ -203,6 +208,14 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
   }
 
   function finish(event?: PointerEvent): void {
+    if (event && gesture.end(event)) {
+      release(event);
+      return;
+    }
+    if (text.up()) {
+      release(event);
+      return;
+    }
     release(event);
     if (!drawing.value) return;
     drawing.value = false;
@@ -231,52 +244,28 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
 
   function cancel(event?: PointerEvent): void {
     release(event);
-    drawing.value = false;
-    wholeErase.value = false;
-    erased.clear();
-    preview.value = null;
-    erasePreview.value = null;
-    render();
+    if (text.dragging.value) text.up();
+    gesture.cancel();
+    cancelStroke();
   }
 
   function leave(): void {
     if (drawing.value || !store.curvePoints.value.length) return;
-    hover.value = null;
+    curve.clear();
     render();
   }
 
   function reset(): void {
-    drawing.value = false;
-    wholeErase.value = false;
-    erased.clear();
-    preview.value = null;
-    erasePreview.value = null;
-    hover.value = null;
-    lastTapPoint = null;
+    cancelStroke();
+    text.reset();
+    curve.reset();
+    gesture.cancel();
   }
 
+  // 笔画、视图、纸面、网格、文字选中都是「只影响画面」的状态：一变就重画
   watch(
-    () => store.strokes.value,
+    () => [store.strokes.value, store.view.value, store.board.value, store.grid.value, text.selected.value],
     () => render(),
-  );
-  watch(
-    () => store.curvePoints.value,
-    () => {
-      if (store.curvePoints.value.length === 0) hover.value = null;
-      render();
-    },
-  );
-  // 从曲线切走：已经点过两个点就落笔（别让用户白点），不足两点视为放弃
-  watch(
-    () => store.tool.value,
-    (next, previous) => {
-      if (previous === 'curve' && next !== 'curve' && store.curvePoints.value.length > 0) {
-        if (store.curvePoints.value.length >= 2) store.finishCurve();
-        else store.cancelCurve();
-      }
-      hover.value = null;
-      render();
-    },
   );
 
   // 画板挂载时取一次尺寸；之后交给 ResizeObserver（切白板、改窗口、题卡长高都走它）
@@ -288,11 +277,13 @@ export function useDraftCanvas(options: DraftCanvasOptions) {
     });
   });
 
+  let observer: ResizeObserver | null = null;
+
   onBeforeUnmount(() => {
     observer?.disconnect();
     observer = null;
     reset();
   });
 
-  return { drawing, down, move, finish, cancel, leave, render, resize };
+  return { drawing, down, move, finish, cancel, leave, render, resize, text, gesture };
 }

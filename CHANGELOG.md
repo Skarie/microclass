@@ -4,6 +4,38 @@
 
 ## [Unreleased]
 
+### 草稿第五版：文字标注 / 导出 PNG / 缩放平移 / 白板网格 / 移动题图越界修复（2.4.7-draft5 预览）（2026-12-07）
+
+**主题**：把草稿从「能画」补成「能讲清楚」——新增文字工具，点画布就地写结论；支持把当前题草稿导出 PNG；补双指/滚轮缩放与平移，画大图不糊；白板可开 24px 方格纸；工具 / 笔宽 / 颜色 / 橡皮模式按会话记忆。同时修复移动题图只能在题卡内移动的回归：题干富文本的 `overflow-x:auto` 会裁掉平移出去的图，sticky 答题卡也会盖住它。**预览版本，不占正式版本号**。
+
+**实现**
+
+- `use-quiz-draft.ts`（289 行）：`DraftKind` 增加 `text`，文字是一种单点「笔画」（`points:[落点] + text + fontSize + ink`），与线条共用同一个数组与撤销栈；新增 `addText / fontSize / grid / view` 与 `replaceTransient / replaceFrom`（拖动中间帧不压栈，松手只补一步历史）；工具状态改为从 `draft-memory` 初始化；
+- `draft-view.ts`（99 行）+ `use-draft-view-state.ts`：纯函数视图变换，`屏幕位置 = pan + zoom × 归一化坐标 × 画布尺寸`；缩放围绕焦点反解 pan，1×~4×、平移夹在 ±(画布×倍率)；`screenToDraft` 负责落笔逆映射；
+- `use-draft-gesture.ts`（194 行）：双指捏合 / 双指平移、Ctrl(⌘)+滚轮缩放、空格+拖动与中键拖动平移；第二根手指落下时打断刚开始的笔画；视图只影响渲染，不改笔画坐标；
+- `use-draft-text.ts`（190 行）：点空白就地输入（Enter/点空白确认、Esc 取消），点已有文字选中后可拖动、方向键微调（Shift 加速）、Delete 删除；全部进同一撤销栈；
+- `draft-scene.ts`（104 行）：一帧合成「24px 方格纸 → 笔画 → 预览 → 未完成曲线 → 文字选中框」；`draft-render.ts` 增加文字绘制（`textBaseline=top`）；
+- `draft-export.ts`（76 行）+ `use-draft-export.ts`（40 行）：在离屏画布按 1× 重放笔画/文字，透明批注层导出透明底、白板导出纸白底；**网格、选中框、缩放/平移都不进 PNG**；文件名 `draft-<题目id>.png`，移动端提示可长按保存；
+- 工具条拆成 8 个小组件：`QuizDraftToolbar`（只排版）+ `QuizDraftHead` + `QuizDraftTools`（8 工具）+ `QuizDraftFontSizes`（14/18/24）+ `QuizDraftWidths` + `QuizDraftEraserModes` + `QuizDraftPalette` + `QuizDraftActions`（撤销/重做/清空/白板/网格/导出）+ `QuizDraftZoom`（倍率 + −/+ + 复位）+ `QuizDraftTextInput` + `QuizDraftToast`；390 宽 8 个 44px 工具仍塞进一行，规则行自动换行、无横向溢出；
+- 工具记忆：`draft-memory.ts` 模块级会话状态（工具/颜色/笔宽/橡皮模式/字号），切题与路由往返不重置，整页刷新重置；刻意不写 localStorage/sessionStorage/IndexedDB；
+- **移动题图越界修复**：`use-draft-image-move` 给有位移的图 `position:relative; z-index:30`，并给题干富文本宿主 `.rich` 挂 `data-draft-unclipped` → `overflow:visible`；图可拖到题卡外并盖住选项/答题卡，退出批注保留，复位/刷新自动还原；
+- 无障碍：文字输入框 `aria-label="文字标注输入"`、导出按钮 `aria-label="导出 PNG"`、缩放倍率 `aria-live` + `aria-label="当前缩放 N%"`、画布 `aria-label` 带缩放与选中态；Esc 逐层收口（取消文字选中 → 取消曲线 → 退出）。
+
+**边界**
+
+- 文字为单行、无富文本/斜体/字重选择；暂不支持二次编辑内容（删除后重写），拖动与微调可撤销；
+- 导出的是「整页草稿」而不是当前缩放视口：倍率只影响屏幕，不影响 PNG；
+- 缩放/平移是视图状态，切题与退出批注复位到 1×；不做手势惯性；
+- 白板网格 24px、墨色 8%，只在白板显示且不参与导出；
+- 仍是纯内存演算纸：刷新即清，工具记忆也只在本次 SPA 会话内。
+
+**测试与门禁**
+
+- 单测：`vitest 1218 passed / 38 skipped`（基线 1198 + 20）——文字落字/撤销重做、空白文字、拖动中间帧、视图夹取与焦点逆变换、文件名/位图尺寸、网格开关、工具记忆跨 store 继承与重置、文字包围盒/命中；
+- E2E：**58 passed**（基线 51 + 7）——新增 `draft-v5.spec.ts`：文字输入/撤销/删除/Esc 优先级、导出下载文件名与非空、白板+网格导出无网格、200% 缩放落笔位置与复位、网格开关、工具记忆（切题/刷新）、390 八工具 44px 不溢出、题干嵌图拖出题卡并校验 `.rich` 裁切解除 + z-index + 切题/刷新；
+- 视觉回归基线更新：设计系统图标集 72 → **73**（新增 `text` 图标），明暗两张快照重建；
+- `prettier` / `eslint` 0 error / `typecheck` 0 error / `build` / size guard 通过（664 文件 / 19 项技术债）。
+
 ### 草稿第四版：加粗笔迹 / 两种橡皮 / 曲线 / 移动题图（2.4.7-draft4 预览）（2026-12-07）
 
 **主题**：按用户反馈把草稿从「能写」推到「顺手写」——默认墨迹从 2px 加粗到 4px 并给细/中/粗三档；橡皮拆成整笔擦与局部擦；补曲线工具；再对齐竞品的「移动题图」，让带配图的题可以把图拖开、放大看细节。工具条重排为 7 工具 + 笔宽/橡皮模式 + 四色 + 撤销重做清空白板 + 退出，桌面一行、移动端多行且按钮 ≥44px。**预览版本，不占正式版本号**。

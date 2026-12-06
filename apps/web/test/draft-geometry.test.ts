@@ -5,10 +5,13 @@ import {
   clamp01,
   curvePolyline,
   hitStroke,
+  hitText,
   kindOf,
   normalizedRect,
   radiusPx,
   segmentDistance,
+  textBoundsPx,
+  textWidthPx,
   type DraftBox,
 } from '../src/composables/draft-geometry';
 import type { DraftStroke } from '../src/composables/use-quiz-draft';
@@ -91,6 +94,36 @@ describe('草稿几何：橡皮命中', () => {
 
   it('笔宽三档：细 2 / 中 4 / 粗 6', () => {
     expect(INK_WIDTH_PX).toEqual({ thin: 2, medium: 4, thick: 6 });
+  });
+});
+
+describe('草稿几何：文字对象', () => {
+  const box: DraftBox = { width: 200, height: 100 };
+
+  it('文字宽度按字号估算：CJK 一字宽、西文 0.58 字宽', () => {
+    expect(textWidthPx('面积', 18)).toBeCloseTo(36);
+    expect(textWidthPx('ab', 20)).toBeCloseTo(23.2);
+    // 空串也至少给半个字宽，选中框不会退化成 0
+    expect(textWidthPx('', 18)).toBeCloseTo(9);
+  });
+
+  it('包围盒以落点为左上角，字号缺省 18、行高 1.25', () => {
+    const stroke: DraftStroke = { kind: 'text', points: [at(0.1, 0.2)], text: '面积', fontSize: 24 };
+    const rect = textBoundsPx(stroke, box);
+    expect(rect.x).toBeCloseTo(20);
+    expect(rect.y).toBeCloseTo(20);
+    expect(rect.w).toBeCloseTo(48);
+    expect(rect.h).toBeCloseTo(30);
+    const fallback = textBoundsPx({ kind: 'text', points: [at(0, 0)], text: 'A' }, box);
+    expect(fallback.h).toBeCloseTo(22.5);
+  });
+
+  it('文字命中按包围盒，四边留 4px 热区；远处不命中', () => {
+    const stroke: DraftStroke = { kind: 'text', points: [at(0.1, 0.2)], text: '面积', fontSize: 18 };
+    expect(hitText(stroke, 25, 25, box)).toBe(true);
+    expect(hitText(stroke, 68, 45, box)).toBe(false);
+    expect(hitStroke(stroke, 25, 25, box, 12)).toBe(true);
+    expect(hitStroke(stroke, 150, 90, box, 12)).toBe(false);
   });
 });
 

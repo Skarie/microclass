@@ -96,6 +96,12 @@ watch(html, () => void nextTick(classifyImages));
   max-width: 100%;
 }
 
+/* 草稿「移动题图」：图被拖出题卡时解除滚动容器的裁切，退出/复位后自动还原。
+   属性由 use-draft-image-move 在图片有位移时挂到外层 .rich 上。 */
+.rich[data-draft-unclipped] {
+  overflow: visible;
+}
+
 .rich--inline {
   display: inline;
   white-space: normal;

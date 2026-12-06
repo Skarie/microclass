@@ -57,6 +57,7 @@ export function useDraftImageMove({ store, questionId }: Options) {
   /** 把当前题的变换与选中框写回 DOM；未变形的图片清掉内联 transform，避免多余层叠上下文 */
   function apply(): void {
     const list = images();
+    const unclipped = new Set<Element>();
     list.forEach((img, key) => {
       const shift = shiftOf(key);
       const moved = shift.dx !== 0 || shift.dy !== 0 || shift.scale !== 1;
@@ -64,12 +65,25 @@ export function useDraftImageMove({ store, questionId }: Options) {
         ? `translate(${Math.round(shift.dx)}px, ${Math.round(shift.dy)}px) scale(${shift.scale})`
         : '';
       img.style.transformOrigin = 'center center';
+      // 题图拖出题卡后要盖在答题卡/选项之上：position:relative + z-index 让它参与页面层叠，
+      // 否则 sticky 的答题卡会盖住它（看起来像"只能在题卡里移动"）。退出批注仍保留。
+      img.style.position = moved ? 'relative' : '';
+      img.style.zIndex = moved ? '30' : '';
       img.style.touchAction = active.value ? 'none' : '';
       img.style.cursor = active.value ? 'grab' : '';
       img.style.outline = active.value && selectedKey.value === key ? '2px solid var(--mc-primary)' : '';
       img.style.outlineOffset = '2px';
       img.dataset.draftImage = String(key);
+      // 题干富文本的图在 `.rich`（overflow-x:auto）里：不解除裁切，translate 出去就被切掉
+      if (moved) {
+        const host = img.closest('.rich');
+        if (host) unclipped.add(host);
+      }
     });
+    for (const host of document.querySelectorAll('#quiz-question .rich[data-draft-unclipped]')) {
+      if (!unclipped.has(host)) host.removeAttribute('data-draft-unclipped');
+    }
+    for (const host of unclipped) host.setAttribute('data-draft-unclipped', 'true');
     positionPanel();
   }
 

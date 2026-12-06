@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import QuizDraftTextInput from './QuizDraftTextInput.vue';
 import QuizDraftToolbar from './QuizDraftToolbar.vue';
 import { useDraft } from '@/composables/use-draft-context';
 import { useDraftCanvas } from '@/composables/use-draft-canvas';
+import { clearDraftNotice } from '@/composables/draft-notice';
 import type { DraftTool } from '@/composables/use-quiz-draft';
 
 /**
@@ -12,15 +14,13 @@ import type { DraftTool } from '@/composables/use-quiz-draft';
  * 现在画布铺满可视区，题干、选项、答题卡都在墨迹下面，题干外的空白处也能直接写。
  *
  * 层级与点击：画布层 z-index=modal，从顶栏下方开始，顶栏（sticky，z 更小）完全不被覆盖，
- * 主题/导航按钮仍然可点；工具条单独 teleport 到 body 并高一档，保证悬浮条始终可点，
- * 不会被题目里的草稿入口胶囊（打开后抬到画布之上）压住。
+ * 主题/导航按钮仍然可点；工具条单独 teleport 到 body 并高一档，保证悬浮条始终可点。
  *
- * 移动题图：不把画布 pointer-events 关掉（关掉后题干里的链接/选项会被误点），
- * 而是在画布上做「图片矩形命中转发」——指针落在图片范围内才转给 QuizDraftImageMover，
- * 其余位置照旧不响应。既满足"拖题目里的图"，又不把页面交还给底层 DOM。
+ * 文字：点画布后就地弹出输入框（Enter/点空白确认，Esc 取消）；已有文字可拖动、
+ * 方向键微调、Delete 删除，全部进同一条撤销栈。
  *
- * 键盘：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、Esc 退出（有未完成曲线先取消曲线）、
- * Enter 完成曲线、B/E/L/R/C/M 切工具。进入批注时页面滚动锁住，退出 / 路由离开时还原。
+ * 键盘：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、Esc 逐层收口（取消文字 → 取消曲线 → 退出）、
+ * Enter 完成曲线、B/T/E/L/R/C/M 切工具。进入批注时页面滚动锁住，退出 / 路由离开时还原。
  */
 const props = defineProps<{ index: number }>();
 
@@ -30,9 +30,14 @@ const {
   tool,
   eraseMode,
   board,
+  grid,
   currentId,
   curvePoints,
   curvePending,
+  width: inkWidthName,
+  fontSize,
+  ink,
+  zoom,
   finishCurve,
   cancelCurve,
   undo,
@@ -44,22 +49,29 @@ const {
 const stage = ref<HTMLElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 
-const { down, move, finish, cancel, leave, render } = useDraftCanvas({ canvas, stage, store });
+const { down, move, finish, cancel, leave, render, text, gesture } = useDraftCanvas({ canvas, stage, store });
+const editing = text.editing;
+const selectedText = text.selected;
+const panMode = gesture.panMode;
 
 const layerLabel = computed(() => `第 ${props.index + 1} 题全屏批注层`);
 const canvasLabel = computed(() => {
   const curve = curvePending.value ? `，曲线进行中 ${curvePoints.value.length} 点` : '';
-  return `第 ${props.index + 1} 题批注画布，共 ${strokes.value.length} 笔${curve}`;
+  const textHint = selectedText.value ? '，已选中文字' : '';
+  return `第 ${props.index + 1} 题批注画布，共 ${strokes.value.length} 笔，缩放 ${Math.round(zoom.value * 100)}%${curve}${textHint}`;
 });
 
 const SHORTCUT: Partial<Record<string, DraftTool>> = {
   b: 'pen',
+  t: 'text',
   e: 'eraser',
   l: 'line',
   r: 'rect',
   c: 'circle',
   m: 'move',
 };
+
+const ARROWS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
 let previousOverflow = '';
 
@@ -85,11 +97,26 @@ function onKeydown(event: KeyboardEvent): void {
     redo(currentId.value);
     return;
   }
+  if (isTypingTarget(event.target)) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    // 未完成的曲线先取消，再按一次才退出批注
-    if (curvePending.value) cancelCurve();
+    // 逐层收口：先取消文字选中（输入框自己处理输入态），再取消曲线，最后退出
+    if (selectedText.value) text.clearSelection();
+    else if (curvePending.value) cancelCurve();
     else close();
+    return;
+  }
+  if ((event.key === 'Delete' || event.key === 'Backspace') && selectedText.value) {
+    event.preventDefault();
+    text.removeSelected();
+    return;
+  }
+  if (selectedText.value && ARROWS.includes(event.key)) {
+    event.preventDefault();
+    const step = event.shiftKey ? 32 : 8;
+    const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+    const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+    text.nudge(dx, dy);
     return;
   }
   if (event.key === 'Enter') {
@@ -98,7 +125,7 @@ function onKeydown(event: KeyboardEvent): void {
     finishCurve();
     return;
   }
-  if (mod || event.altKey || event.ctrlKey || isTypingTarget(event.target)) return;
+  if (mod || event.altKey || event.ctrlKey) return;
   const next = SHORTCUT[key];
   if (!next) return;
   event.preventDefault();
@@ -115,8 +142,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown);
   document.body.style.overflow = previousOverflow;
-  // 画布卸载时把未完成曲线收掉，下次打开不该接上一次的半条线
+  // 画布卸载时把未完成曲线与提示收掉，下次打开不该接上一次的半条线/旧 toast
   cancelCurve();
+  clearDraftNotice();
 });
 
 // 白板切换会把墨色换成纸面深墨；DOM 更新后立刻重画，别让旧色停到下一笔
@@ -133,6 +161,9 @@ watch(board, () => render(), { flush: 'post' });
       :data-board="board ? 'true' : 'false'"
       :data-tool="tool"
       :data-erase-mode="eraseMode"
+      :data-width="inkWidthName"
+      :data-font-size="fontSize"
+      :data-ink="ink"
       :data-draft-paper="board || undefined"
       role="application"
       :aria-label="layerLabel"
@@ -141,9 +172,17 @@ watch(board, () => render(), { flush: 'post' });
       <canvas
         ref="canvas"
         class="draft-layer__canvas"
-        :class="{ 'draft-layer__canvas--erase': tool === 'eraser', 'draft-layer__canvas--move': tool === 'move' }"
+        :class="{
+          'draft-layer__canvas--erase': tool === 'eraser',
+          'draft-layer__canvas--move': tool === 'move',
+          'draft-layer__canvas--text': tool === 'text',
+          'draft-layer__canvas--pan': panMode,
+        }"
         :data-draft-canvas="''"
         :data-strokes="strokes.length"
+        :data-zoom="Math.round(zoom * 100)"
+        :data-grid="grid ? 'true' : 'false'"
+        :data-selected-text="selectedText ? 'true' : 'false'"
         role="img"
         :aria-label="canvasLabel"
         @pointerdown="down"
@@ -151,6 +190,14 @@ watch(board, () => render(), { flush: 'post' });
         @pointerup="finish"
         @pointercancel="cancel"
         @pointerleave="leave"
+      />
+      <QuizDraftTextInput
+        v-if="editing"
+        :point="editing"
+        :font-size="fontSize"
+        :ink="ink"
+        @confirm="text.confirm"
+        @cancel="text.cancelEdit"
       />
     </div>
   </Teleport>
@@ -192,8 +239,18 @@ watch(board, () => render(), { flush: 'post' });
   cursor: cell;
 }
 
+/* 文字工具：落点处出现输入框，光标提示可点文字选中 */
+.draft-layer__canvas--text {
+  cursor: text;
+}
+
 /* 移动题图：画布仍接指针（命中图片才转发），光标提示可拖 */
 .draft-layer__canvas--move {
+  cursor: grab;
+}
+
+/* 空格 / 中键平移：整块画布抓手 */
+.draft-layer__canvas--pan {
   cursor: grab;
 }
 

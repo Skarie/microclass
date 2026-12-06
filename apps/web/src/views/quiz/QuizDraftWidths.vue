@@ -52,7 +52,7 @@ const WIDTHS: { value: DraftWidth; label: string; px: number }[] = [
   align-items: center;
   justify-content: center;
   gap: var(--mc-space-1);
-  min-width: 40px;
+  min-width: 32px;
   min-height: 28px;
   padding: 0 var(--mc-space-2);
   border: 0;
@@ -64,6 +64,13 @@ const WIDTHS: { value: DraftWidth; label: string; px: number }[] = [
   line-height: var(--mc-leading-tight);
   cursor: pointer;
   transition: var(--mc-transition-colors);
+}
+
+/* 桌面用圆点表达粗细、文字收起：8 工具 + 字号 + 缩放要挤进一行 */
+@media (min-width: 1024px) {
+  .draft-widths__label {
+    display: none;
+  }
 }
 
 .draft-widths__btn[aria-pressed='true'] {

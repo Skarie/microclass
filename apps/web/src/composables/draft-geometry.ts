@@ -24,6 +24,38 @@ export const INK_WIDTH_PX: Record<DraftWidth, number> = { thin: 2, medium: 4, th
 /** 局部擦除的笔刷直径（CSS px）：比笔迹宽，擦起来跟手 */
 export const ERASER_BRUSH_PX = 20;
 
+/** 文字缺省字号与行高：落笔与命中用同一套，避免"看得见却选不中" */
+export const TEXT_FONT_SIZE_DEFAULT = 18;
+export const TEXT_LINE_HEIGHT = 1.25;
+
+/** 文字宽度估算：CJK 按一个字宽、西文按 0.58 字宽；只用于选中框与命中，不参与排版 */
+export function textWidthPx(text: string, fontSize: number): number {
+  let width = 0;
+  for (const char of text) {
+    width += /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(char) ? fontSize : fontSize * 0.58;
+  }
+  return Math.max(fontSize * 0.5, width);
+}
+
+/** 文字对象在画布上的像素包围盒（左上角为落点，textBaseline=top） */
+export function textBoundsPx(stroke: DraftStroke, box: DraftBox): DraftRect {
+  const point = stroke.points[0] ?? { x: 0, y: 0 };
+  const fontSize = stroke.fontSize ?? TEXT_FONT_SIZE_DEFAULT;
+  return {
+    x: point.x * box.width,
+    y: point.y * box.height,
+    w: textWidthPx(stroke.text ?? '', fontSize),
+    h: fontSize * TEXT_LINE_HEIGHT,
+  };
+}
+
+/** 文字命中：落点周围一个包围盒；四边各留 4px，手指/触控笔都更好点中 */
+export function hitText(stroke: DraftStroke, px: number, py: number, box: DraftBox): boolean {
+  const rect = textBoundsPx(stroke, box);
+  const pad = 4;
+  return px >= rect.x - pad && px <= rect.x + rect.w + pad && py >= rect.y - pad && py <= rect.y + rect.h + pad;
+}
+
 /** 一段三次贝塞尔（归一化坐标，含起点、两个控制点、终点） */
 export interface CurveSegment {
   from: DraftPoint;
@@ -161,6 +193,7 @@ export function hitStroke(stroke: DraftStroke, px: number, py: number, box: Draf
   const start = stroke.points[0];
   const end = stroke.points[stroke.points.length - 1];
   if (kind === 'erase') return false;
+  if (kind === 'text') return hitText(stroke, px, py, box);
   if (kind === 'free') return hitPolyline(stroke.points, px, py, box, radius);
   if (kind === 'curve') return hitPolyline(curvePolyline(stroke.points), px, py, box, radius);
   if (!start || !end) return false;
