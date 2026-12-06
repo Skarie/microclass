@@ -99,7 +99,7 @@ npm run verify:size           # 单文件行数守卫
 
 - 覆盖率门槛：line ≥ 60%、branch ≥ 50%（`npm run test:coverage`）。
 - CI 在每次 PR 跑「质量 / E2E / Docker 镜像冒烟」三个 job，并设 `npm audit --omit=dev --audit-level=high`。
-- 当前基线（2.4.4）：vitest **1152 passed / 35 skipped**，E2E **40/40**，行数守卫 **631 文件 / 19 项技术债**。
+- 当前基线（2.5.0）：vitest **1282 passed / 38 skipped**，E2E **69/69**，行数守卫 **694 文件 / 19 项技术债**。
   只增不减：新增测试不要靠删旧用例换绿灯。
 
 ## 5. 数据库迁移规则

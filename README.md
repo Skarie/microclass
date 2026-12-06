@@ -5,9 +5,9 @@
 > 数据自持、可离线部署。
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-2.4.4-2f6f4e)
+![Version](https://img.shields.io/badge/version-2.5.0-2f6f4e)
 ![Node](https://img.shields.io/badge/node-%3E%3D22.5-339933)
-![Tests](https://img.shields.io/badge/tests-1152%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/tests-1282%20passed-brightgreen)
 ![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-red)
 ![PRs](https://img.shields.io/badge/PRs-welcome-brightgreen)
 
@@ -31,9 +31,9 @@
 | ------------------------------------------ | -------------------------------------- |
 | ![学员与账号](docs/images/admin-users.png) | ![观看页](docs/images/video-watch.png) |
 
-## 架构（2.4.4）
+## 架构（2.5.0）
 
-生产当前跑 **`microclass:2.4.4` + PostgreSQL 16**（Compose 服务 `api` + `db`，`MC_DB=pg`）；
+生产当前跑 **`microclass:2.5.0` + PostgreSQL 16**（Compose 服务 `api` + `db`，`MC_DB=pg`）；
 `GET /api/v1/readyz` 会回报当前驱动（`{db:"ok",driver:"pg"}`）。
 
 | 模式           | 开关                                      | 典型场景                      | 数据                                                      |
@@ -58,7 +58,8 @@
 - **课程与课时**：课程大厅（分类 / 搜索 / 收藏）、课程详情、观看页（本地视频、外链 / 嵌入、断点续播、倍速与快捷键、播完自动下一节）。
 - **知识点**：课程级 / 课时级挂载，Markdown / Word / 附件与配图，观看页侧栏折叠展示，可导出 MD / Word。
 - **刷题**：学习通式答题卡（已看 / 未做 / 标记）、即时判分、课后练习（本地视频看完 80% 解锁）。
-- **草稿板**：刷题 / 考试页题号旁「草稿」打开全屏批注层，题干、选项和题干外的空白处都能直接写（笔 / 橡皮 / 直线／矩形／圆 / 四色墨迹 / 撤销重做 / 清空 / 全屏白板）；批注时选项禁用，Esc 或「退出」后继续答题；每题独立、切题保留，刷新即清空，仅本次会话。
+- **草稿 / 演算纸**：刷题 / 考试页题号旁「草稿」打开全页透明批注层，题干、选项与题干外的空白处都能直接写（笔宽三档 / 整笔与局部橡皮 / 直线／矩形／圆／曲线 / 四色墨迹 / 文字标注 / 双指缩放 / 撤销重做 / 清空 / 白板与 24px 网格 / 导出 PNG / 工具记忆）；带配图的题可把题图拖出题卡放大看；数学画板支持坐标系、函数图像（自写解析器，不用 eval）与圆 / SSS / SAS 三角形 / 正多边形。批注时选项禁用，Esc 或「退出」后继续答题；每题独立、切题保留，提交前只在内存。
+- **交卷后回看草稿**：刷题 / 考试交卷时把有笔画的题存成快照，结果页每题下方「查看草稿」重绘笔画、文字与数学图形；老师从「成绩单 → 查看答卷」也能看到学员的演算过程。
 - **错题本**：答错自动收录，答对自动标记掌握；支持错题重练、按知识点与状态筛选。
 - **考试**：在线答题、交卷判分、成绩单与逐题解析。
 - **学情**：学习日历（近 30 天热力 + 连续天数）、学习时长 / 完成度 / 等级、继续学习与推荐课程。
@@ -115,10 +116,10 @@
 
 ```bash
 # 1) 构建镜像（版本号同时进包与运行时）
-docker build -f ops/docker/Dockerfile --build-arg MC_VERSION=2.4.4 -t microclass:2.4.4 .
+docker build -f ops/docker/Dockerfile --build-arg MC_VERSION=2.5.0 -t microclass:2.5.0 .
 
 # 2) 准备 .env（ops/docker/.env.evo4.example 复制后补齐；缺 MC_VERSION / MC_PG_PASSWORD 会直接报错）
-#    MC_VERSION=2.4.4
+#    MC_VERSION=2.5.0
 #    MC_DB=pg
 #    MC_PG_URL=postgres://microclass:<密码>@db:5432/microclass
 #    MC_PG_PASSWORD=<同一个密码>
@@ -209,7 +210,7 @@ npm run dev:web               # 前端 dev server（另开一个终端，代理 
 
 ### Docker 部署
 
-见上文「部署（生产形态）→ Docker Compose」：构建 `microclass:2.4.4` → `.env` 填 `MC_VERSION` / `MC_PG_PASSWORD` / `MC_ADMIN_PASS` / `MC_PG_URL` → `compose up -d`。
+见上文「部署（生产形态）→ Docker Compose」：构建 `microclass:2.5.0` → `.env` 填 `MC_VERSION` / `MC_PG_PASSWORD` / `MC_ADMIN_PASS` / `MC_PG_URL` → `compose up -d`。
 
 ## 技术栈
 
@@ -275,12 +276,12 @@ tests/e2e        Playwright 端到端测试
 
 ```bash
 npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build
-npm run verify:size            # 631 个文件 / 技术债 19 个
+npm run verify:size            # 694 个文件 / 技术债 19 个
 npx playwright test            # 端到端（面向生产构建产物）
 ```
 
-当前状态（2.4.4）：单元与集成测试 **1152 通过 + 35 跳过**；Playwright E2E **40/40**（含视觉回归与无障碍检查）；
-文件行数守卫 **631 个文件 / 待偿还技术债 19 个**。
+当前状态（2.5.0）：单元与集成测试 **1282 passed / 38 skipped**；Playwright E2E **69 passed**（含视觉回归与无障碍检查）；
+文件行数守卫 **694 个文件 / 待偿还技术债 19 个**。
 
 CI 会在每次 PR 跑「质量 / E2E / Docker 镜像冒烟」三个 job，并设 `npm audit --omit=dev --audit-level=high` 依赖漏洞门禁。
 
