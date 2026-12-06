@@ -27,7 +27,21 @@
 
 - 单测：`vitest 1282 passed / 38 skipped`（2.4.5 基线 1155 → 草稿累计 **+127**，含解析器 / 几何 / 视口 / 快照 API / 采集 20 条）。
 - E2E：**69 passed**（2.4.5 基线 43 → **+26**：`draft.spec.ts`、`draft-v2`–`draft-v7`）。
-- `prettier --check .` / `eslint .` 0 error / `npm run typecheck` / `npm run build` / `node tools/check-file-size.mjs` 全通过；Impeccable detector `[]`；`design_review` 严重 / 高项逐条核对（触控 44px、图标按钮标签、深色模式、弹窗焦点与 Esc）。
+- `prettier --check .` / `eslint .` 0 error（4 条历史 warning）/ `npm run typecheck` / `npm run build` / `node tools/check-file-size.mjs`（694 文件、19 项技术债）全通过；E2E 实跑 **69 passed**；Impeccable detector `[]`；`design_review` 严重 / 高项逐条核对（触控 44px、图标按钮标签、深色模式、弹窗焦点与 Esc）。
+
+### 部署与验证
+
+- 镜像 `microclass:2.5.0`（sha `43f0df5b902e`，901 MB，构建完成 **2026-12-07 04:12:29**）；**保留** `microclass:2.4.7`（`c68231760564`，正式旧版）与 `2.4.7-draft7`（`d3b91647087a`，预览）以及 draft6–draft3 / 2.4.6 / 2.4.5 / 2.4.4。
+- **移除预览 override**：`/tmp/compose-2.4.7-draft{3..7}.override.yml` 全部归档到 `archive-draft-overrides/` 并从 `/tmp` 删除；`.env` 的 `MC_VERSION=2.5.0`（备份 `.env.bak-2.5.0-20261207-041601`）、`.image-tag=2.5.0`；compose 只按 `compose.evo4.yml` + `.env`，`docker compose config` 解析出 `image: microclass:2.5.0`。
+- 部署（维护锁）：force-recreate 后 readyz 第 **2 秒** 200；容器 `microclass:2.5.0 | running | healthy`、restarts=0；预热 5 个接口 **1.6–3.7 ms**；验证通过后 **04:18 删锁**。
+- 线上复核：`.env MC_VERSION=2.5.0`、`MC_DB=pg`；version **2.5.0**、healthz 200、readyz `{"status":"ready","db":"ok","driver":"pg"}`、8092 / 8093 healthz 200、未登录读草稿 401；PG 与容器内 SQLite 迁移均 **32 条 / max 0032**；近 10 分钟 5xx **0**；dist 内可检索「查看草稿」「数学画板」「导出含坐标系」「三角形 SSS」「文字标注输入」「白板网格」「data-draft-unclipped」与版本号 2.5.0。
+- 生产实测（`build/release-250/prod-verify-250.mjs`，**34/34 PASS**）：登录 admin、课程 **53** 条、题库目录 **11,515** 个、题目详情、刷题页、考试页、组卷 facets（`scope=course` / `all`）均 200。
+  - **数学画板**：坐标系 `aria-pressed=true` → `y=x²` → 圆（半径 2 单位）→ SSS 三角形，几何列表 **2 个**，画布数学层 **109,685 px**；切回「批注」后数学层仍可见（**109,210 px**）。
+  - **交卷回看草稿**：学员刷题交卷 → 服务端 1 份快照，`math.functions=["x^2"]`、`math.axes.enabled=true`、笔画含 `math-circle / math-triangle / free` → 结果页「查看草稿」弹窗重绘 **44,807 px**；考试交卷 → 1 份快照 → 学员结果页弹窗 **1,451 px**。
+  - **老师视角**：考试管理 → 成绩单每行「查看答卷」→ 学员答卷页（`?userId=`）→「查看草稿」弹窗 **1,451 px**；390 宽同样可见。
+  - 验证用临时课程 / 课时 / 题库 / 考试 / 学员已清理：`draft_snapshots` 复核 **0 行**、`attempts` 回到 **22**，`questions 396,505` / `banks 13,258` / `users 6` / `schema_migrations 32` 与上线前一致。
+- 观察 **10 分钟**（20 次采样 / 30 s，admin 会话探测）：healthz / courses / banks **全 200，0 条非 200**；P50/P95 = **2/3 ms、24/35 ms、26/28 ms**；`restarts=0`、容器 healthy、api 5xx 日志 **0 条**、PG 连接数 2。
+- 回滚点：`bash /vol1/1000/microclass-deploy/rollback-2.5.0.sh`（`.image-tag=2.4.7` + `.env MC_VERSION=2.4.7` + `redeploy.sh`，回正式旧版）；`2.4.7-draft7` 镜像仍在、override 已归档，必要时可临时回预览。预览脚本已统一加「仅调试用」抬头，说明见部署目录 `PREVIEW-SCRIPTS-README.md`。
 
 ## [Unreleased]
 
