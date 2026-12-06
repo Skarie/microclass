@@ -28,7 +28,19 @@
 
 - 新增 `apps/web/test/quiz-draft.test.ts`（7 条）：切题独立、未选中不串题、撤销 / 清空可恢复、20 步上限、空题清空不产生撤销步、开关不清笔画、实现里不得出现本地存储 API；
 - 新增 `tests/e2e/draft.spec.ts`（3 条）：练习页真实落笔画两笔 → 改窗口尺寸笔画不丢 → 切题空 / 切回在 → 撤销到 0 → 橡皮整条擦除 → 清空二次确认并可撤销 → 刷新清空；考试页同一套画板 + Esc 关闭重开内容还在 + 刷新清空；移动端 390 悬浮入口 ≥44px、抽屉约 55vh、无横向溢出；
-- 基线：`vitest 1162 passed / 38 skipped`（2.4.5 为 1155 / 38，+7）；E2E **43 passed**（+3）；`typecheck` 0 error；`eslint` 0 error；`prettier`；`build`；size guard 通过。
+- 基线：`vitest 1162 passed / 38 skipped`（2.4.5 为 1155 / 38，+7）；E2E **43 passed**（+3）；`typecheck` 0 error；`eslint` 0 error（4 条既有 warning）；`prettier`；`build`；size guard 通过（636 个文件 / 待偿还技术债 19 个）。
+
+**发布与回滚**
+
+- 镜像 `microclass:2.4.6`（sha `97039c750a95`，895 MB）；**保留 `2.4.5`（`3f7572db3ffe`）与 `2.4.4`（`911fe77da712`）用于回滚**；`.env` 保持 `MC_DB=pg`，`MC_VERSION` 随 `.image-tag` 同步为 2.4.6（备份 `.env.bak-2.4.6-20261206-222052`）；
+- 低峰部署（2026-12-06 22:21，带 `.maintenance` 维护锁）：redeploy 就绪 **2 s**，运行镜像校验为 `microclass:2.4.6`；预热五个接口 **1.6–2.8 ms**；验证通过后已删维护锁（看门狗 cron 仍 1 条）；
+- 线上验证 **23/23 全绿**：`version=2.4.6`、`healthz 200`、`readyz {status:ready, db:ok, driver:pg}`；登录（admin）、课程 53 条、题库 13,258 个、题目详情、刷题页 `/lessons/38/quiz` HTML 200、考试页 `/exams/19/take` HTML 200、8092 healthz 与首页 200；
+  - **草稿入口证据**：构建产物 `use-quiz-flow-DJxrrPdD.js`（35,485 B）内含「切换题目自动保留」「草稿画板」「data-strokes」，HTTP 实取该 chunk 200；
+  - **Playwright 生产实测**（管理员登录 → `/lessons/38/quiz`）：按钮 `aria-label=打开草稿` → 面板 `role=dialog` 出现（`aria-pressed=true`，提示「切换题目自动保留 · 刷新页面后清空」）→ 画一笔 `data-strokes 0→1`、canvas 有效像素 **993** → 下一题 0 / 切回 1（每题独立）→ Esc 关闭；截图 `build/deploy-246/draft-1440-{before,open,closed}.png`；
+  - 组卷 facets：`scope=course` 200（0.47 s，total=3）、`scope=all` 200（3.71 s，total=396,505）；公告建 / 改 / 删 200，`audit_logs` 29,657→29,660（PG 写入）；
+- 观察 **10 分钟**（20 次采样 / 30 s）：healthz / courses / banks **全 200，0 条非 200**；P50/P95 = **14/19 ms、16/18 ms、13/13 ms**；`restarts=0`（api 与 db 均 0）、容器 healthy、api 5xx 日志 **0 条**、PG 连接 2；
+- 数据面：临时考试 / 临时公告均已删除（`exams=0`、`announcements=0`）；`questions 396,505`、`attempts 22`、`schema_migrations 31` 与上线前一致；
+- 失败回滚：`printf '2.4.5' > .image-tag && bash redeploy.sh`（同时把 `.env` 的 `MC_VERSION` 改回 `2.4.5`；数据层不变，PG 数据不受影响）。
 
 ### 2.4.5：修复 PG 下组卷选题树 facets 500（2026-11-28）
 
