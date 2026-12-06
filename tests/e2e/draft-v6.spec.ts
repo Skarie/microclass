@@ -83,10 +83,10 @@ test.describe('草稿 v6：坐标系与函数', () => {
     expect(await inkPixels(canvas)).toBe(0);
   });
 
-  test('输入 y=x^2 出现曲线，隐藏/删除后消失', async ({ page, request }) => {
+  test('输入 y=x^2 出现曲线，隐藏/删除后消失；切回批注曲线仍在', async ({ page, request }) => {
     const seeded = await seedViaApi(request, { suffix: ` 曲线 ${Date.now().toString(36)}` });
     await loginViaUi(page);
-    const { panel, canvas } = await enterMath(page, seeded.lessonId);
+    const { bar, panel, canvas } = await enterMath(page, seeded.lessonId);
     await panel.getByRole('button', { name: '坐标系', exact: true }).click();
     const before = await inkPixels(canvas);
 
@@ -97,6 +97,14 @@ test.describe('草稿 v6：坐标系与函数', () => {
     const after = await inkPixels(canvas);
     // 曲线（2px 宽，横跨几百像素）明显增加墨迹，而不只是网格
     expect(after - before).toBeGreaterThan(300);
+
+    // 切回自由批注：数学层仍要留在画布上，用户才能在图上演算
+    await bar.getByRole('button', { name: '自由批注' }).click();
+    await expect(canvas).toHaveAttribute('data-math-mode', 'annotate');
+    await expect(canvas).toHaveAttribute('data-math-plotted', '1');
+    expect(await inkPixels(canvas)).toBeGreaterThan(before);
+    await bar.getByRole('button', { name: '数学画板' }).click();
+    await expect(panel).toBeVisible();
 
     await panel.getByRole('button', { name: '隐藏函数 1' }).click();
     await expect(canvas).toHaveAttribute('data-math-plotted', '0');

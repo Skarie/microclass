@@ -9,7 +9,8 @@ import type { DraftMathStore } from './use-draft-math-context';
  */
 export function useDraftMathScene(canvas: Ref<HTMLCanvasElement | null>, math: DraftMathStore) {
   return computed<MathScene | null>(() => {
-    if (math.mode.value !== 'math') return null;
+    // 切回「批注」也保留数学层：用户要能在函数图像上圈点、写演算，不能一切换就消失
+    if (!math.hasMathContent.value) return null;
     return {
       axes: math.axes.value,
       functions: math.functions.value,

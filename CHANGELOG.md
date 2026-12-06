@@ -14,7 +14,7 @@
 - `views/quiz/draft-math/plotter.ts`（187 行）+ `geometry.ts`（177 行）：纯函数、可单测。视口换算 `屏幕 = pan + zoom × (原点 + 单位 × 数学坐标)`，y 轴向上；`24px × 1×/2×/4×` 网格档位、`chooseLabelStep` 取 1/2/5×10ⁿ 保证刻度间距 ≥56px；`sampleFunction` 按屏幕像素列采样，**NaN/∞（定义域空洞）断线、相邻列跳变超过画布高度 1.5 倍（渐近线 / tan 极点）断线**、单点段丢弃；`hitMathShape` 圆按圆周距离、多边形按描边距离与射线法内部命中。
 - 几何校验：SSS 先校验三角形不等式（含 3/4/7 这类近似退化），再用余弦定理求顶点与 A/B/C 内角；SAS 由两边 b、c 与夹角 A 先求第三边 a，再求 B、C；正多边形边数必须是 3–12 整数、半径 >0；非法参数抛 `GeometryError`，面板 `role=alert aria-live` 行内显示。
 - `use-draft-math.ts`（228 行）+ `use-draft-math-shapes.ts`（222 行）：坐标系、函数、参数、选中态与几何动作。**几何对象不是另一套数据**：以 `kind:'math-circle' | 'math-triangle' | 'math-polygon' + math` 的笔画写进同一个 `strokes` 数组，因此撤销 / 重做 / 清空 / 切题与手写笔迹完全一致；`draft-types.ts` 抽出纯类型，`use-quiz-draft` 保持 264 行。
-- 画布接入：`use-draft-math-canvas.ts`（72 行）接管数学模式指针——圆「点圆心 → 拖拽定半径」、空白处点选图形；`math-render.ts` / `math-axes.ts` / `math-shapes.ts` 负责网格、轴线箭头、刻度数字、原点 O、函数曲线、圆半径标注、三角形边长与内角标注、多边形名称；颜色全部读 tokens（`--mc-chart-1..5`、`--mc-ink-*`、`--mc-primary`），文字带底色描边（halo）。
+- 画布接入：`use-draft-math-canvas.ts`（72 行）接管数学模式指针——圆「点圆心 → 拖拽定半径」、空白处点选图形；`math-render.ts` / `math-axes.ts` / `math-shapes.ts` 负责网格、轴线箭头、刻度数字、原点 O、函数曲线、圆半径标注、三角形边长与内角标注、多边形名称；颜色全部读 tokens（`--mc-chart-1..5`、`--mc-ink-*`、`--mc-primary`），文字带底色描边（halo）。**切回「批注」模式时数学层保持可见**，用户可以在函数图像上继续手写演算；只有清空数学内容后才移除。
 - 导出：`composeDraftCanvas` 增加可选 math 层，导出固定 1×；面板「导出含坐标系/网格」开关（默认开）控制是否把坐标系 / 函数 / 几何画进 PNG，关闭时只导出普通笔迹，和 v5 行为一致。
 - 面板：`QuizDraftMathPanel.vue`（217 行）+ 坐标 / 函数 / 几何 / 表单 / 模式 6 个小组件（76–277 行，均低于 300 行硬上限）。桌面贴右侧固定面板；≤1023px 改为底部抽屉（最高 58dvh，可收起/展开），输入框 44px、按钮 44px、不横向溢出；`QuizDraftModes` 提供「批注 / 数学」模式切换，数学模式收起画笔工具，工具条在 390 宽保持两行。
 - 无障碍：所有输入有 `<label>` / `aria-label`，错误 `role=alert aria-live=polite`，开关 `aria-pressed`，面板 `role=region aria-label`，Esc 逐层收口（取消选中 → 取消待定圆心 → 收起面板 → 退出批注），Delete 删除选中图形，画布 `aria-label` 播报坐标系/函数/图形数量。
@@ -23,17 +23,17 @@
 **测试与门禁**
 
 - 单测：`vitest 1262 passed / 38 skipped`（基线 1218 + **44**）——parser 18 条（优先级、右结合幂、13 函数、常量/参数、隐式乘法、未知符号、括号/长度/嵌套、无 eval 通道）、geometry 13 条（SSS 3-4-5、等边、不等式/退化/非正数、SAS 余弦定理与 0/180 边界、正六边形顶点/边长、重心平移、格式化）、plotter 13 条（双向映射、缩放平移、网格档位、可见范围、刻度步长、x² 连续、sqrt 定义域、1/x 两段、tan 多段、参数、圆/三角形命中）。
-- E2E：**67 passed**（基线 58 + **9**，`draft-v6.spec.ts`）——开启/关闭坐标系、y=x² 曲线出现且隐藏/删除生效、非法表达式行内报错并改对、SSS 3/4/5 绘制 + 撤销/重做 + Delete + 非法三边、SAS 第三边与角度标注、圆点圆心/输入半径/像素单位、正多边形 3–12 校验、导出含/不含坐标系 PNG 非白像素对比、390 底部抽屉 + 输入 ≥44px + 无横向溢出。
+- E2E：**67 passed**（基线 58 + **9**，`draft-v6.spec.ts`）——开启/关闭坐标系、y=x² 曲线出现且隐藏/删除生效、切回批注后曲线仍在、非法表达式行内报错并改对、SSS 3/4/5 绘制 + 撤销/重做 + Delete + 非法三边、SAS 第三边与角度标注、圆点圆心/输入半径/像素单位、正多边形 3–12 校验、导出含/不含坐标系 PNG 非白像素对比、390 底部抽屉 + 输入 ≥44px + 无横向溢出。
 - `prettier --check .` / `eslint .` 0 error（4 条历史 warning）/ `npm run typecheck` / `npm run build` / `node tools/check-file-size.mjs`（683 文件、19 项技术债）全通过；Impeccable detector `[]`；`design_review` 严重/高项逐条核对（移动端 44px、无 100vh、错误态/空态齐全）。
 - 视觉回归：设计系统图标集未新增图标，明暗快照不变。
 - 截图：`build/draft-v6/` 共 32 张（1440 / 390 × 明暗 × 坐标系、y=x²+sin(x)、两条函数、SSS 三角形、圆、正六边形、面板）+ 3 张生产实测图。
 
 **预览部署**
 
-- 镜像 `microclass:2.4.7-draft6`（sha `4b485fe3e4ab`，901 MB；构建完成 **2026-12-07 02:51:13**；运行时 `MC_VERSION=2.4.7`，版本接口仍 2.4.7）；`.image-tag=2.4.7-draft6`；override `/tmp/compose-2.4.7-draft6.override.yml`；正式 `microclass:2.4.7`（`c68231760564`）与 draft5（`37932757d4e7`）/ draft4 / draft3 / 2.4.6 / 2.4.5 / 2.4.4 全部保留。
-- **02:51** 部署（维护锁；force-recreate 后 readyz 第 **2 秒** 200，容器 `healthy`）；NAS 侧复核 `.image-tag=2.4.7-draft6`、`MC_VERSION=2.4.7`、readyz `{"status":"ready","db":"ok","driver":"pg"}`、healthz 200、version 2.4.7；dist 内可检索到「数学画板」「导出含坐标系」「三角形 SSS」。
-- 生产 Playwright 实测（`/lessons/2147/quiz`）：**18/18 PASS**——坐标系网格有像素、y=x² 曲线、SSS 3/4/5、圆 r=2、正六边形 R=2、导出 `draft-5648.png`（195,355 B，非白 449,285 px，含坐标系/函数/几何）、390 面板 `x=8 y=346.5 374×489.5`、函数输入 44px、无横向溢出、无页面运行时错误；截图 `build/draft-v6/prod-draft6-1440-curve.png`、`prod-draft6-1440-shapes.png`、`prod-draft6-390.png`。
-- 回滚演练（全程维护锁）：`draft6 → draft5 → draft6 → 正式 2.4.7 → draft6`，每步 readyz/version 复核通过，最终 `.image-tag=2.4.7-draft6`、容器 `healthy`、维护锁已删；脚本保留并 `bash -n` 语法检查通过：`deploy-draft6.sh`、`rollback-draft6.sh`（回 draft5）、`rollback-draft6-formal.sh`（回正式 2.4.7）、`nas-rollback-drill-v6.sh`。
+- 镜像 `microclass:2.4.7-draft6`（sha `00da03cbd16e`，901 MB；构建完成 **2026-12-07 02:58:43**；运行时 `MC_VERSION=2.4.7`，版本接口仍 2.4.7）；`.image-tag=2.4.7-draft6`；override `/tmp/compose-2.4.7-draft6.override.yml`；正式 `microclass:2.4.7`（`c68231760564`）与 draft5（`37932757d4e7`）/ draft4 / draft3 / 2.4.6 / 2.4.5 / 2.4.4 全部保留。
+- **02:58** 部署（维护锁；force-recreate 后 readyz 第 **2 秒** 200，容器 `healthy`）；NAS 侧复核 `.image-tag=2.4.7-draft6`、`MC_VERSION=2.4.7`、readyz `{"status":"ready","db":"ok","driver":"pg"}`、healthz 200、version 2.4.7；dist 内可检索到「数学画板」「导出含坐标系」「三角形 SSS」。
+- 生产 Playwright 实测（`/lessons/2147/quiz`）：**19/19 PASS**——坐标系网格有像素、y=x² 曲线、切回批注后曲线仍在、SSS 3/4/5、圆 r=2、正六边形 R=2、导出 `draft-<题号>.png`（195,355 B，非白 449,285 px，含坐标系/函数/几何）、390 面板 `x=8 y=346.5 374×489.5`、函数输入 44px、无横向溢出、无页面运行时错误；截图 `build/draft-v6/prod-draft6-1440-curve.png`、`prod-draft6-1440-shapes.png`、`prod-draft6-390.png`。
+- 回滚演练（全程维护锁）：`draft6 → draft5 → draft6 → 正式 2.4.7 → draft6`，每步 readyz/version 复核通过，最终 `.image-tag=2.4.7-draft6`、容器 `healthy`、维护锁已删；随后补一处「切回批注后数学层保持可见」修复，重构建 draft6 并重部署复测 **19/19 PASS**。脚本保留并 `bash -n` 语法检查通过：`deploy-draft6.sh`、`rollback-draft6.sh`（回 draft5）、`rollback-draft6-formal.sh`（回正式 2.4.7）、`nas-rollback-drill-v6.sh`。
 - 用户预览入口：刷题页题号旁「草稿」→ 工具条「数学」→ 右侧/底部数学面板；`http://192.168.1.10:8091/lessons/2147/quiz`。
 
 ### 草稿第五版：文字标注 / 导出 PNG / 缩放平移 / 白板网格 / 移动题图越界修复（2.4.7-draft5 预览）（2026-12-07）
