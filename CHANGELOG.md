@@ -36,6 +36,14 @@
 - 视觉回归基线更新：设计系统图标集 72 → **73**（新增 `text` 图标），明暗两张快照重建；
 - `prettier` / `eslint` 0 error / `typecheck` 0 error / `build` / size guard 通过（664 文件 / 19 项技术债）。
 
+**预览部署**
+
+- 镜像 `microclass:2.4.7-draft5`（sha `37932757d4e7`，901 MB；运行时 `MC_VERSION=2.4.7`，版本接口不变）；`.image-tag=2.4.7-draft5`；override `/tmp/compose-2.4.7-draft5.override.yml` 指向 draft5；正式 `microclass:2.4.7`（`c68231760564`）与 draft4（`52910aa7dc7f`）/ draft3 / 2.4.6 / 2.4.5 / 2.4.4 全部保留；
+- 2026-12-07 **02:21:12** 构建完成，**02:23:38** 部署（维护锁；force-recreate 后 readyz 第 **2 秒** 200，容器 `healthy`）；NAS 侧复核 `.image-tag=2.4.7-draft5`、`MC_VERSION=2.4.7`、readyz `{"status":"ready","db":"ok","driver":"pg"}`、healthz 200、version 2.4.7；dist 内可检索到「文字标注输入」「白板网格」「data-draft-unclipped」；
+- 生产 Playwright 实测（`/lessons/2147/quiz`）：**41/41 PASS**——8 工具、文字输入/撤销/重做、导出 `draft-5649.png`（103,834 B）、200% 缩放与复位、白板网格线 alpha=38、题图拖到题卡外（x=50 < card=170）且 z-index=30 / `.rich` 裁切解除、390 八工具 44px 不溢出；截图 `build/draft-v5/prod-draft5-1440-text.png`、`prod-draft5-1440-grid.png`、`prod-draft5-1440-image.png`、`prod-draft5-390.png`；
+- 回滚演练（全程维护锁）：`draft5 → draft4 → draft5 → 正式 2.4.7 → draft5`，每步 readyz/version 复核通过，最终 `.image-tag=2.4.7-draft5`、维护锁已删；脚本保留：`deploy-draft5.sh`、`rollback-draft5.sh`（回 draft4）、`rollback-draft5-formal.sh`（回正式 2.4.7）；
+- 用户预览入口：刷题页题号旁「草稿」→ 全屏批注层；`http://192.168.1.10:8091/lessons/2147/quiz`。
+
 ### 草稿第四版：加粗笔迹 / 两种橡皮 / 曲线 / 移动题图（2.4.7-draft4 预览）（2026-12-07）
 
 **主题**：按用户反馈把草稿从「能写」推到「顺手写」——默认墨迹从 2px 加粗到 4px 并给细/中/粗三档；橡皮拆成整笔擦与局部擦；补曲线工具；再对齐竞品的「移动题图」，让带配图的题可以把图拖开、放大看细节。工具条重排为 7 工具 + 笔宽/橡皮模式 + 四色 + 撤销重做清空白板 + 退出，桌面一行、移动端多行且按钮 ≥44px。**预览版本，不占正式版本号**。
