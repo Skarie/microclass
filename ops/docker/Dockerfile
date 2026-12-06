@@ -87,6 +87,10 @@ COPY --chown=app:app --from=builder /build/db ./db
 COPY --chown=app:app --from=builder /build/ops/scripts ./ops/scripts
 COPY --chown=app:app package.json ./
 
+# 源码目录权限归一：Windows 打的源码包会把目录打成 700（曾导致 db/migrations 不可读，
+# 容器以 1000:1000 运行时启动即 EACCES）。只补读/执行位，不动属主与文件内容。
+RUN chmod -R a+rX /app/db /app/apps /app/ops/scripts
+
 RUN mkdir -p /app/data && chown app:app /app/data
 
 USER app
