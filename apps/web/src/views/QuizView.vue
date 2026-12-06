@@ -52,7 +52,7 @@ const session = useQuizSession();
       title="本课时还没有配套题目"
       description="教师可在「题库管理」中创建题目并关联到该课时。"
     />
-    <QuizStage v-else :flow="session" />
+    <QuizStage v-else :flow="session" draft />
   </section>
 </template>
 

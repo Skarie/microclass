@@ -77,6 +77,7 @@ function onTextInput(event: Event): void {
         <Icon name="helpCircle" :size="14" />
         {{ marked ? '已标记' : '标记疑问' }}
       </button>
+      <slot name="draft" />
     </header>
 
     <RichText class="question__stem" :text="q.stem" figure-images />

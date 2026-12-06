@@ -138,6 +138,14 @@ export const ICONS = {
   ],
   video: [{ rect: [3.5, 6, 12.5, 12, 2] }, { d: 'm16 12.5 4.5 3V8.5L16 11.5Z' }],
   'pen-line': [{ d: 'M4 20h4L19 9l-4-4L4 16Z' }, { d: 'M13 20h7' }],
+  /** 草稿橡皮：斜放的橡皮块 + 纸面，与画笔图标同一描边风格 */
+  eraser: [
+    { d: 'M4.8 15.6 13 7.4a2.3 2.3 0 0 1 3.2 0l2.4 2.4a2.3 2.3 0 0 1 0 3.2L12 19.6H7.2Z' },
+    { d: 'm11 9.5 6.5 6.5' },
+    { d: 'M11.5 19.6H21' },
+  ],
+  /** 草稿撤销：回头的箭头 */
+  undo: [{ d: 'M9.5 5.5 4 11l5.5 5.5' }, { d: 'M4 11h9.5a6 6 0 0 1 6 6v1.5' }],
 } satisfies Record<string, IconShape[]>;
 
 export type IconName = keyof typeof ICONS;

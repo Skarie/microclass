@@ -68,7 +68,7 @@ const clockWarn = computed(() => take.limitSeconds > 0 && take.remaining <= 60);
       description="请联系教师完成组卷后再来作答。"
     />
 
-    <QuizStage v-else :flow="take" mode="exam" :show-count="false" />
+    <QuizStage v-else :flow="take" mode="exam" :show-count="false" draft />
   </section>
 </template>
 
