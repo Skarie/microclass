@@ -222,6 +222,147 @@ describe('草稿：工具与白板', () => {
   });
 });
 
+describe('草稿：笔宽三档', () => {
+  it('默认中号 4px；细/粗分别 2/6px', () => {
+    const draft = useQuizDraft();
+    expect(draft.width.value).toBe('medium');
+    expect(draft.inkWidth.value).toBe(4);
+    draft.setWidth('thin');
+    expect(draft.inkWidth.value).toBe(2);
+    draft.setWidth('thick');
+    expect(draft.inkWidth.value).toBe(6);
+  });
+
+  it('落笔时把当前笔宽写进这一条笔画，之后切档不会改旧笔迹', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.setWidth('thick');
+    draft.replace(1, [{ points: [{ x: 0.1, y: 0.1 }], kind: 'free', width: draft.inkWidth.value }]);
+    draft.setWidth('thin');
+    expect(draft.strokes.value[0]?.width).toBe(6);
+  });
+});
+
+describe('草稿：橡皮两种模式', () => {
+  it('默认整笔擦除，可切到局部擦除', () => {
+    const draft = useQuizDraft();
+    expect(draft.eraseMode.value).toBe('stroke');
+    draft.setEraseMode('pixel');
+    expect(draft.eraseMode.value).toBe('pixel');
+  });
+
+  it('局部擦除是一条 kind=erase 的普通笔画：进撤销栈、按题保留', () => {
+    const draft = useQuizDraft();
+    draft.select(3);
+    draft.replace(3, [stroke(1)]);
+    draft.replace(3, [
+      ...draft.strokes.value,
+      {
+        points: [
+          { x: 0.2, y: 0.2 },
+          { x: 0.3, y: 0.3 },
+        ],
+        kind: 'erase',
+        width: 20,
+      },
+    ]);
+    expect(draft.strokes.value).toHaveLength(2);
+    expect(draft.strokes.value[1]?.kind).toBe('erase');
+    draft.undo(3);
+    expect(draft.strokes.value).toHaveLength(1);
+    draft.redo(3);
+    expect(draft.strokes.value[1]?.kind).toBe('erase');
+  });
+});
+
+describe('草稿：曲线工具', () => {
+  it('点两个以上锚点才能落笔，落笔带 kind=curve、当前墨色与笔宽', () => {
+    const draft = useQuizDraft();
+    draft.select(2);
+    draft.setInk('blue');
+    draft.setWidth('thick');
+    draft.addCurvePoint({ x: 0.1, y: 0.1 });
+    draft.addCurvePoint({ x: 0.5, y: 0.4 });
+    draft.addCurvePoint({ x: 0.9, y: 0.2 });
+    expect(draft.curvePending.value).toBe(true);
+    draft.finishCurve();
+    expect(draft.curvePoints.value).toEqual([]);
+    expect(draft.strokes.value).toHaveLength(1);
+    expect(draft.strokes.value[0]?.kind).toBe('curve');
+    expect(draft.strokes.value[0]?.ink).toBe('blue');
+    expect(draft.strokes.value[0]?.width).toBe(6);
+    expect(draft.strokes.value[0]?.points).toHaveLength(3);
+  });
+
+  it('不足两个点视为取消；cancelCurve 清空但不产生笔画', () => {
+    const draft = useQuizDraft();
+    draft.select(2);
+    draft.addCurvePoint({ x: 0.2, y: 0.2 });
+    draft.finishCurve();
+    expect(draft.strokes.value).toHaveLength(0);
+    draft.addCurvePoint({ x: 0.2, y: 0.2 });
+    draft.addCurvePoint({ x: 0.4, y: 0.4 });
+    draft.cancelCurve();
+    expect(draft.curvePending.value).toBe(false);
+    expect(draft.strokes.value).toHaveLength(0);
+    expect(draft.canUndo.value).toBe(false);
+  });
+
+  it('曲线落笔可撤销，切题会丢掉未完成曲线', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.addCurvePoint({ x: 0.1, y: 0.2 });
+    draft.addCurvePoint({ x: 0.5, y: 0.6 });
+    draft.finishCurve();
+    draft.undo(1);
+    expect(draft.strokes.value).toEqual([]);
+    draft.addCurvePoint({ x: 0.1, y: 0.2 });
+    draft.select(2);
+    expect(draft.curvePending.value).toBe(false);
+  });
+});
+
+describe('草稿：移动题图', () => {
+  it('每道题独立记平移/缩放，切题不串', () => {
+    const draft = useQuizDraft();
+    draft.setImageShift(1, 0, { dx: 40, dy: -20, scale: 1.4 });
+    draft.setImageShift(2, 0, { dx: -8, dy: 0, scale: 0.8 });
+    expect(draft.imageShiftOf(1, 0)).toEqual({ dx: 40, dy: -20, scale: 1.4 });
+    expect(draft.imageShiftOf(2, 0)).toEqual({ dx: -8, dy: 0, scale: 0.8 });
+    // 没动过的题 / 没选中的图返回原位
+    expect(draft.imageShiftOf(3, 0)).toEqual({ dx: 0, dy: 0, scale: 1 });
+    expect(draft.imageShiftOf(1, 1)).toEqual({ dx: 0, dy: 0, scale: 1 });
+  });
+
+  it('放大 / 缩小每次 ±20%，并夹在 50%~300%', () => {
+    const draft = useQuizDraft();
+    draft.setImageShift(1, 0, { dx: 0, dy: 0, scale: 1 });
+    expect(draft.zoomImage(1, 0, 1.2).scale).toBeCloseTo(1.2);
+    expect(draft.zoomImage(1, 0, 1 / 1.2).scale).toBeCloseTo(1);
+    for (let i = 0; i < 12; i += 1) draft.zoomImage(1, 0, 1.2);
+    expect(draft.imageShiftOf(1, 0).scale).toBe(3);
+    for (let i = 0; i < 20; i += 1) draft.zoomImage(1, 0, 1 / 1.2);
+    expect(draft.imageShiftOf(1, 0).scale).toBe(0.5);
+  });
+
+  it('平移超出 ±4000px 会被夹住，缩放不合法时退回 1', () => {
+    const draft = useQuizDraft();
+    draft.setImageShift(1, 0, { dx: 99999, dy: -99999, scale: Number.NaN });
+    expect(draft.imageShiftOf(1, 0)).toEqual({ dx: 4000, dy: -4000, scale: 1 });
+  });
+
+  it('关闭批注层不清图片变换（退出后保留），笔画也还在', () => {
+    const draft = useQuizDraft();
+    draft.select(1);
+    draft.replace(1, [stroke(1)]);
+    draft.setImageShift(1, 0, { dx: 12, dy: 8, scale: 1.2 });
+    draft.toggle();
+    draft.close();
+    expect(draft.imageShiftOf(1, 0)).toEqual({ dx: 12, dy: 8, scale: 1.2 });
+    expect(draft.strokes.value).toHaveLength(1);
+  });
+});
+
 describe('草稿：刷新即清空', () => {
   it('草稿相关文件里没有任何持久化 API', () => {
     const src = path.resolve(import.meta.dirname, '..', 'src');

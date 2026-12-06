@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  INK_WIDTH_PX,
+  catmullRomSegments,
   clamp01,
+  curvePolyline,
   hitStroke,
   kindOf,
   normalizedRect,
@@ -84,5 +87,45 @@ describe('草稿几何：橡皮命中', () => {
   it('缺省 kind 的老数据按自由笔迹处理', () => {
     expect(kindOf({ points: [at(0, 0)] })).toBe('free');
     expect(kindOf({ kind: 'circle', points: [at(0, 0)] })).toBe('circle');
+  });
+
+  it('笔宽三档：细 2 / 中 4 / 粗 6', () => {
+    expect(INK_WIDTH_PX).toEqual({ thin: 2, medium: 4, thick: 6 });
+  });
+});
+
+describe('草稿几何：曲线', () => {
+  const box: DraftBox = { width: 100, height: 100 };
+
+  it('Catmull-Rom 过每个锚点：段数 = 点数 - 1，首尾对齐', () => {
+    const points = [at(0.1, 0.5), at(0.4, 0.1), at(0.7, 0.8), at(0.9, 0.4)];
+    const segments = catmullRomSegments(points);
+    expect(segments).toHaveLength(3);
+    expect(segments[0]?.from).toEqual(points[0]);
+    expect(segments[segments.length - 1]?.to).toEqual(points[points.length - 1]);
+    for (let i = 0; i < segments.length; i += 1) {
+      expect(segments[i]?.to).toEqual(points[i + 1]);
+    }
+  });
+
+  it('少于两个点没有曲线段；采样折线首尾仍是原锚点', () => {
+    expect(catmullRomSegments([at(0.2, 0.2)])).toEqual([]);
+    expect(curvePolyline([at(0.2, 0.2)])).toEqual([at(0.2, 0.2)]);
+    const sampled = curvePolyline([at(0.1, 0.1), at(0.5, 0.5), at(0.9, 0.1)]);
+    expect(sampled[0]).toEqual(at(0.1, 0.1));
+    expect(sampled[sampled.length - 1]).toEqual(at(0.9, 0.1));
+  });
+
+  it('曲线按平滑后的轨迹命中：锚点附近能擦到，远处擦不到', () => {
+    const stroke: DraftStroke = { kind: 'curve', points: [at(0.1, 0.5), at(0.5, 0.1), at(0.9, 0.5)] };
+    expect(hitStroke(stroke, 10, 50, box, 12)).toBe(true);
+    expect(hitStroke(stroke, 50, 10, box, 12)).toBe(true);
+    // 曲线下方（三点构成倒 U，底部中间是空的）
+    expect(hitStroke(stroke, 50, 95, box, 12)).toBe(false);
+  });
+
+  it('局部擦除的轨迹不会被整笔擦命中（否则会「擦掉橡皮」）', () => {
+    const stroke: DraftStroke = { kind: 'erase', points: [at(0.2, 0.2), at(0.8, 0.8)] };
+    expect(hitStroke(stroke, 50, 50, box, 12)).toBe(false);
   });
 });

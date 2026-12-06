@@ -1,61 +1,34 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed } from 'vue';
 import Icon from '@/components/Icon.vue';
+import QuizDraftActions from './QuizDraftActions.vue';
+import QuizDraftEraserModes from './QuizDraftEraserModes.vue';
 import QuizDraftPalette from './QuizDraftPalette.vue';
+import QuizDraftTools from './QuizDraftTools.vue';
+import QuizDraftWidths from './QuizDraftWidths.vue';
 import { useDraft } from '@/composables/use-draft-context';
-import type { DraftTool } from '@/composables/use-quiz-draft';
-import type { IconName } from '@/components/icons';
 
 /**
  * 批注工具条：一条浮在画布顶部的半透明面板，不再属于任何抽屉。
  *
- * 桌面一行排完（提示 / 工具 / 四色 / 编辑 / 白板 / 退出）；≤1023px 自动折成三行：
- * 第一行提示 + 退出（移动端没有 Esc，退出必须常驻且 ≥44px），第二行五个工具，
- * 第三行四色 + 撤销/重做/清空/白板。工具状态全部来自草稿 store，
- * 所以这里不需要 props，「在哪一层」不再影响它。
+ * 第四版把工具组、笔宽、橡皮模式、编辑动作拆成四个小组件，主文件只负责「怎么排」：
+ * 桌面一行（提示 / 7 工具 / 笔宽或橡皮模式 / 四色 / 撤销重做清空白板 / 退出），
+ * ≤1023px 折成多行：第一行提示 + 退出，第二行 7 个 44px 工具，第三行笔宽/模式 + 色 + 动作。
+ * 曲线进行中时，提示区换成「已放 N 个点 + 完成 / 取消」——移动端没有 Enter，
+ * 双击虽然也能结束，但一个看得见的完成按钮更稳。
  */
-const { tool, board, canUndo, canRedo, hasInk, currentId, setTool, undo, redo, clear, toggleBoard, close } = useDraft();
+const { tool, eraseMode, board, curvePoints, curvePending, finishCurve, cancelCurve, close } = useDraft();
 
-const TOOLS: { value: DraftTool; label: string; icon: IconName }[] = [
-  { value: 'pen', label: '画笔', icon: 'pen-line' },
-  { value: 'line', label: '直线', icon: 'line' },
-  { value: 'rect', label: '矩形', icon: 'square' },
-  { value: 'circle', label: '圆', icon: 'circle' },
-  { value: 'eraser', label: '橡皮（整条擦除）', icon: 'eraser' },
-];
+/** 笔宽只对画线工具有意义；橡皮/移动题图占同一位置显示各自选项 */
+const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includes(tool.value));
 
-/** 清空做行内二次确认（3 秒内再点一次）；不弹原生 confirm，也不打断手写 */
-const armed = ref(false);
-let timer: number | undefined;
-
-function disarm(): void {
-  armed.value = false;
-  if (timer !== undefined) {
-    window.clearTimeout(timer);
-    timer = undefined;
+const hint = computed(() => {
+  if (tool.value === 'move') return '移动题图 · 拖动图片，方向键微调，点选后可缩放';
+  if (tool.value === 'eraser') {
+    return eraseMode.value === 'pixel' ? '橡皮 · 局部擦：只擦碰到的像素' : '橡皮 · 整笔擦：碰到哪条删哪条';
   }
-}
-
-function onClear(): void {
-  if (!hasInk.value) return;
-  if (!armed.value) {
-    armed.value = true;
-    timer = window.setTimeout(disarm, 3000);
-    return;
-  }
-  disarm();
-  clear(currentId.value);
-}
-
-watch(hasInk, (value) => {
-  if (!value) disarm();
+  return '批注中 · 退出后继续答题';
 });
-
-onBeforeUnmount(disarm);
-
-const hint = computed(() => (armed.value ? '再点一次「清空」确认' : '批注中 · 退出后继续答题'));
-const clearLabel = computed(() => (armed.value ? '确认清空草稿' : '清空草稿'));
-const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
 </script>
 
 <template>
@@ -67,11 +40,36 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
     role="toolbar"
     aria-label="批注工具"
   >
-    <div class="draft-bar__head">
-      <p class="draft-bar__hint">
+    <div class="draft-bar__head" :class="{ 'draft-bar__head--curve': curvePending }">
+      <div v-if="curvePending" class="draft-bar__curve" role="status" aria-live="polite">
+        <span class="draft-bar__curve-text">曲线 · {{ curvePoints.length }} 个点</span>
+        <button
+          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__curve-btn"
+          type="button"
+          aria-label="完成曲线"
+          title="完成曲线（Enter 或双击）"
+          @click="finishCurve"
+        >
+          完成
+        </button>
+        <button
+          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__curve-btn"
+          type="button"
+          aria-label="取消曲线"
+          title="取消当前曲线（Esc）"
+          @click="cancelCurve"
+        >
+          取消
+        </button>
+      </div>
+      <p v-else class="draft-bar__hint">
         <Icon name="pen-line" :size="14" />
         <span>{{ hint }}</span>
       </p>
+    </div>
+
+    <div class="draft-bar__row draft-bar__row--tools">
+      <QuizDraftTools class="draft-bar__tools" />
       <button
         class="mc-btn mc-btn--primary mc-btn--sm draft-bar__exit"
         type="button"
@@ -80,77 +78,19 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
         @click="close"
       >
         <Icon name="close" :size="14" />
-        <span>退出</span>
+        <span class="draft-bar__exit-text">退出</span>
       </button>
     </div>
 
-    <div class="draft-bar__row draft-bar__row--tools">
-      <div class="draft-bar__tools" role="group" aria-label="绘制工具">
-        <button
-          v-for="item in TOOLS"
-          :key="item.value"
-          class="mc-btn mc-btn--ghost mc-btn--sm mc-btn--icon draft-bar__tool"
-          type="button"
-          :title="item.label"
-          :aria-label="item.label"
-          :aria-pressed="tool === item.value"
-          @click="setTool(item.value)"
-        >
-          <Icon :name="item.icon" :size="16" />
-        </button>
-      </div>
-    </div>
-
     <div class="draft-bar__row draft-bar__row--edit">
+      <QuizDraftWidths v-if="drawing" class="draft-bar__widths" />
+      <QuizDraftEraserModes v-else-if="tool === 'eraser'" class="draft-bar__modes" />
+      <p v-else class="draft-bar__move-hint">
+        <Icon name="move" :size="14" />
+        <span>拖动图片</span>
+      </p>
       <QuizDraftPalette class="draft-bar__palette" />
-
-      <div class="draft-bar__actions" role="group" aria-label="编辑与视图">
-        <button
-          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__action"
-          type="button"
-          aria-label="撤销上一步"
-          title="撤销上一步"
-          :disabled="!canUndo"
-          @click="undo(currentId)"
-        >
-          <Icon class="draft-bar__glyph" name="undo" :size="14" />
-          <span class="draft-bar__label">撤销</span>
-        </button>
-        <button
-          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__action"
-          type="button"
-          aria-label="重做上一步"
-          title="重做上一步"
-          :disabled="!canRedo"
-          @click="redo(currentId)"
-        >
-          <Icon class="draft-bar__glyph" name="redo" :size="14" />
-          <span class="draft-bar__label">重做</span>
-        </button>
-        <button
-          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__action"
-          :class="{ 'draft-bar__action--danger': armed }"
-          type="button"
-          :aria-label="clearLabel"
-          :title="clearLabel"
-          :disabled="!hasInk"
-          @click="onClear"
-        >
-          <Icon class="draft-bar__glyph" name="trash" :size="14" />
-          <span class="draft-bar__label">{{ armed ? '确认' : '清空' }}</span>
-        </button>
-        <button
-          class="mc-btn mc-btn--ghost mc-btn--sm draft-bar__action"
-          type="button"
-          :aria-label="board ? '退出全屏白板' : '全屏白板'"
-          :title="board ? '退出全屏白板' : '全屏白板'"
-          :aria-pressed="board"
-          @click="toggleBoard"
-        >
-          <Icon class="draft-bar__glyph" :name="boardIcon" :size="14" />
-          <span class="draft-bar__label">白板</span>
-        </button>
-      </div>
+      <QuizDraftActions class="draft-bar__actions" />
     </div>
   </div>
 </template>
@@ -172,17 +112,16 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
   padding: var(--mc-space-2) var(--mc-space-3);
   border: 1px solid var(--mc-border-strong);
   border-radius: var(--mc-radius-lg);
-  background: color-mix(in srgb, var(--mc-bg-elevated) 92%, transparent);
+  /* 不透明底色：批注时底下是题目文字，半透明会把题头文字透上来，看久了很花 */
+  background: var(--mc-bg-elevated);
   box-shadow: var(--mc-shadow-lg);
-  -webkit-backdrop-filter: var(--mc-glass-blur);
-  backdrop-filter: var(--mc-glass-blur);
   transform: translateX(-50%);
 }
 .draft-bar--board {
   top: var(--mc-space-3);
 }
 
-/* 桌面把三行外壳拆平，视觉上仍是一条横条；顺序用 order 排成 提示/工具/色/编辑/退出 */
+/* 桌面把两行外壳拆平，视觉上仍是一条横条；顺序用 order 排成 提示/工具/笔宽/色/动作/退出 */
 .draft-bar__head,
 .draft-bar__row {
   display: contents;
@@ -197,38 +136,55 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
   font-size: var(--mc-text-xs);
   white-space: nowrap;
 }
-.draft-bar__tools {
-  display: flex;
-  order: 1;
+.draft-bar__curve {
+  display: inline-flex;
+  order: 0;
   align-items: center;
   gap: var(--mc-space-1);
 }
-.draft-bar__palette {
+.draft-bar__curve-text {
+  color: var(--mc-primary-fg);
+  font-size: var(--mc-text-xs);
+  font-weight: var(--mc-font-semibold);
+  white-space: nowrap;
+}
+.draft-bar__curve-btn {
+  min-height: 28px;
+  padding: 0 var(--mc-space-2);
+  font-size: var(--mc-text-xs);
+}
+.draft-bar__tools {
+  order: 1;
+}
+.draft-bar__widths,
+.draft-bar__modes,
+.draft-bar__move-hint {
   order: 2;
 }
-.draft-bar__actions {
-  display: flex;
-  order: 3;
+.draft-bar__move-hint {
+  display: inline-flex;
   align-items: center;
   gap: var(--mc-space-1);
+  margin: 0;
+  color: var(--mc-text-secondary);
+  font-size: var(--mc-text-xs);
+  white-space: nowrap;
+}
+.draft-bar__palette {
+  order: 3;
+}
+.draft-bar__actions {
+  order: 4;
 }
 .draft-bar__exit {
   order: 5;
 }
-.draft-bar__label {
-  font-size: var(--mc-text-xs);
-}
 
-/* 选中态：主色底 + 主色描边，不靠颜色单独表达（aria-pressed 同步） */
-.draft-bar__tool[aria-pressed='true'],
-.draft-bar__action[aria-pressed='true'] {
-  border-color: var(--mc-primary-border);
-  background: var(--mc-primary-soft);
-  color: var(--mc-primary-fg);
-}
-.draft-bar__action--danger {
-  background: var(--mc-danger-soft);
-  color: var(--mc-danger-fg);
+@media (max-width: 1279px) {
+  .draft-bar__hint span,
+  .draft-bar__move-hint span {
+    display: none;
+  }
 }
 
 @media (max-width: 1023px) {
@@ -244,47 +200,63 @@ const boardIcon = computed<IconName>(() => (board.value ? 'shrink' : 'expand'));
   .draft-bar--board {
     top: var(--mc-space-2);
   }
+  /* 移动端默认不放提示行：工具条每多一行就多盖住一截题干；曲线进行中才单独占一行 */
   .draft-bar__head {
+    display: none;
+  }
+  .draft-bar__head--curve {
     display: flex;
     align-items: center;
     gap: var(--mc-space-2);
+    width: 100%;
   }
-  .draft-bar__hint {
+  .draft-bar__curve {
     flex: 1;
     min-width: 0;
+  }
+  .draft-bar__curve-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .draft-bar__curve-btn {
+    min-height: var(--mc-touch-target-mobile);
+    padding: 0 var(--mc-space-2);
+    font-size: var(--mc-text-sm);
   }
   .draft-bar__row {
     display: flex;
     align-items: center;
     gap: var(--mc-space-2);
+    width: 100%;
   }
+  /* 7 个 44px 工具 + 44px 退出正好塞进 390 一行（工具间距收到 0，图标仍在 44 热区中心） */
   .draft-bar__row--tools {
-    justify-content: center;
-  }
-  .draft-bar__row--edit {
     justify-content: space-between;
-    flex-wrap: wrap;
-    row-gap: var(--mc-space-2);
+    gap: 0;
   }
   .draft-bar__row--tools .draft-bar__tools {
-    gap: var(--mc-space-1);
+    gap: 0;
   }
-  .draft-bar__tool.mc-btn--icon {
-    width: var(--mc-touch-target-mobile);
-    height: var(--mc-touch-target-mobile);
+  .draft-bar__row--edit {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: var(--mc-space-2);
   }
-  .draft-bar__action {
-    width: var(--mc-touch-target-mobile);
-    padding: 0;
-  }
-  /* 移动端只留图标：四个动作按钮 44px 才排得进色块那一行；文字靠 aria-label/title */
-  .draft-bar__label {
-    display: none;
+  .draft-bar__move-hint span {
+    display: inline;
   }
   .draft-bar__exit {
+    flex: none;
+    width: var(--mc-touch-target-mobile);
     min-height: var(--mc-touch-target-mobile);
-    padding: 0 var(--mc-space-3);
+    padding: 0;
     font-size: var(--mc-text-sm);
+  }
+  /* 移动端退出只留图标：底部还有一颗「退出草稿」胶囊，文案不丢 */
+  .draft-bar__exit-text {
+    display: none;
   }
 }
 </style>

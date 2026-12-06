@@ -1,4 +1,6 @@
 import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 
 /**
  * 共享工具：登录、通过 API 造数据（比 UI 点击稳定，UI 只负责验证关键路径）。
@@ -112,4 +114,58 @@ export async function seedViaApi(
     bankName: `E2E 题库${suffix}`,
     examTitle: `E2E 考试${suffix}`,
   };
+}
+
+/**
+ * 只造一道带配图的题：移动题图 E2E 用。
+ * 图从仓库里的 logo.png 上传（真实走 /questions/:id/image → image_path → question__image），
+ * 和老师后台上传配图的链路一致，不写假 DOM。
+ */
+export async function seedImageLesson(
+  request: APIRequestContext,
+  options?: { suffix?: string },
+): Promise<{ lessonId: number; questionIds: number[] }> {
+  const suffix = options?.suffix ?? '';
+  const login = await request.post('/api/v1/auth/login', { data: ADMIN });
+  expect(login.ok(), '管理员登录应成功').toBeTruthy();
+
+  const course = await request.post('/api/v1/courses', {
+    data: { name: `E2E 题图课程${suffix}`, description: '端到端测试配图题', published: true },
+  });
+  expect(course.ok()).toBeTruthy();
+  const courseId = ((await course.json()) as { id: number }).id;
+
+  const lesson = await request.post('/api/v1/lessons', {
+    data: {
+      title: `E2E 题图课时${suffix}`,
+      description: '用于移动题图测试',
+      videoKind: 'url',
+      videoPath: 'https://example.com/e2e.mp4',
+      courseId,
+      groupName: '第一章',
+    },
+  });
+  expect(lesson.ok()).toBeTruthy();
+  const lessonId = ((await lesson.json()) as { id: number }).id;
+
+  const bank = await request.post('/api/v1/banks', { data: { name: `E2E 题图题库${suffix}`, lessonId } });
+  expect(bank.ok()).toBeTruthy();
+  const bankId = ((await bank.json()) as { id: number }).id;
+
+  const imageBuffer = fs.readFileSync(path.resolve(import.meta.dirname, '../../apps/web/public/logo.png'));
+  const questionIds: number[] = [];
+  for (const stem of ['如图，阴影部分的面积是？', '第二题：这块图形的周长是？']) {
+    const question = await request.post(`/api/v1/banks/${bankId}/questions`, {
+      data: { bankId, type: 'single', stem, options: ['12', '16', '20'], answer: 'B' },
+    });
+    expect(question.ok(), `创建配图题失败：${await question.text()}`).toBeTruthy();
+    const questionId = ((await question.json()) as { id: number }).id;
+    const image = await request.post(`/api/v1/questions/${questionId}/image`, {
+      multipart: { file: { name: 'figure.png', mimeType: 'image/png', buffer: imageBuffer } },
+    });
+    expect(image.ok(), `上传配图失败：${await image.text()}`).toBeTruthy();
+    questionIds.push(questionId);
+  }
+
+  return { lessonId, questionIds };
 }

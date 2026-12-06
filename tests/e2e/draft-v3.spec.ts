@@ -65,7 +65,7 @@ test.describe('草稿 v3：工具与白板', () => {
     await expect(bar.getByRole('button', { name: '重做上一步' })).toBeDisabled();
 
     // 橡皮整条擦除：沿直线横穿一遍，只删那条线
-    await bar.getByRole('button', { name: '橡皮（整条擦除）' }).click();
+    await bar.getByRole('button', { name: '橡皮' }).click();
     await drag(page, canvas, [
       [0.4, 0.25],
       [0.6, 0.25],

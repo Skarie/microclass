@@ -4,6 +4,38 @@
 
 ## [Unreleased]
 
+### 草稿第四版：加粗笔迹 / 两种橡皮 / 曲线 / 移动题图（2.4.7-draft4 预览）（2026-12-07）
+
+**主题**：按用户反馈把草稿从「能写」推到「顺手写」——默认墨迹从 2px 加粗到 4px 并给细/中/粗三档；橡皮拆成整笔擦与局部擦；补曲线工具；再对齐竞品的「移动题图」，让带配图的题可以把图拖开、放大看细节。工具条重排为 7 工具 + 笔宽/橡皮模式 + 四色 + 撤销重做清空白板 + 退出，桌面一行、移动端多行且按钮 ≥44px。**预览版本，不占正式版本号**。
+
+**实现**
+
+- `use-quiz-draft.ts`（250 行）：新增 `width`（thin/medium/thick）、`eraseMode`（stroke/pixel）、`curvePoints`/`curvePending` 与 `addCurvePoint / finishCurve / cancelCurve`；笔画增加 `width` 字段，落笔时定格当前笔宽，换档不改旧笔迹；曲线不足两点视为取消，切题/关层自动收口；`setTool('move')` 顺手退出白板（白板纸面会盖住题图）；
+- `use-quiz-image-shifts.ts`（75 行）：`Map<题目 id, Map<图片序号, {dx,dy,scale}>>` 纯内存保存题图变换，按题隔离；缩放夹在 50%~300%，平移 ±4000px；`zoomImage` 每次 ±20%，退出批注不重置、刷新即清；
+- `use-draft-canvas.ts`（299 行）：指针层承接自由笔/直线/矩形/圆/曲线/两种橡皮；曲线为点锚点交互（`detail≥2` 或 320ms 原地双击结束，Enter 完成，Esc 取消），悬停实时预览；局部擦除边拖边用 `destination-out` 预览，松手提交为 `kind:'erase'` 笔画；整笔擦按命中删整条，两者都走同一撤销栈；
+- `draft-render.ts`（195 行）：笔宽 2/4/6px 统一作用于所有工具；自由笔迹改用「中点二次贝塞尔」平滑；曲线用 Catmull-Rom 转三次贝塞尔（严格过锚点）；`kind:'erase'` 用 `globalCompositeOperation='destination-out'` 扣像素，因为每帧都是「清空 → 按顺序重画」，擦除可重放、可撤销、缩放不跑；
+- `draft-geometry.ts`（175 行）：新增 `INK_WIDTH_PX`、`ERASER_BRUSH_PX`、`catmullRomSegments`、`bezierPoint`、`curvePolyline`；曲线命中按采样折线判断，`erase` 轨迹不会被整笔擦误删；
+- 工具条拆成 5 个小组件：`QuizDraftToolbar`（263 行，只负责排版）+ `QuizDraftTools`（70）+ `QuizDraftWidths`（106）+ `QuizDraftEraserModes`（97）+ `QuizDraftActions`（136）；桌面一行（提示 / 7 工具 / 笔宽或橡皮模式 / 四色 / 动作 / 退出），≤1023px 折成「7 工具+退出 / 笔宽或模式+四色 / 动作」三行；曲线上方单独一行「曲线 · N 个点 + 完成 / 取消」；移动端 7×44px 工具 + 44px 退出塞进一行，提示行默认隐藏，少盖 54px 题干；
+- 题图移动：`QuizDraftImageMover`（111 行）+ `use-draft-image-move.ts`（216 行）。**事件穿透方式**：不把画布设成 `pointer-events:none`（否则题干链接/选项会一起变回可点），而是在画布 capture 阶段做「图片矩形命中转发」——指针落在 `#quiz-question img` 的 rect 内才进入拖图，其余位置画布照旧不响应；图片变换写内联 `transform: translate() scale()`（不改布局、不改题目数据）；选中后缩放条锚在图片下方（下方放不下翻到上方），另有方向键平移（8px / Shift 32px）与自动选中第一张作为非拖拽路径；
+- 快捷键：Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做、Esc 先取消未完成曲线再退出、Enter 完成曲线、B/E/L/R/C/M 切工具；工具条按钮 `aria-pressed`、曲线状态 `role=status`、缩放条 `aria-live`，画布 `aria-label` 带上「曲线进行中 N 点」；
+- `QuizStage` 常驻挂 `QuizDraftImageMover`：退出批注后图片变换仍保留，切题按题恢复；`QuizDraftOverlay` 里移动模式只切光标类，不整层关掉指针。
+
+**边界**
+
+- 仍是纯内存演算纸：不写 localStorage / sessionStorage / IndexedDB，不上送服务端，刷新即清；题图变换也只在内存里；
+- 曲线用 Catmull-Rom（过锚点）而不是可拖控制柄的贝塞尔编辑器，落笔后不支持再改锚点；曲线至少两个点才落笔；
+- 局部擦除按像素扣，无法「恢复某一小块」——只能撤销整条擦除轨迹；
+- 题图缩放会盖住周围内容（transform 不改布局），刷新即回原样；不提供复位按钮（刷新即复位）；
+- 移动题图退出后保留变换（按用户可能继续看图答题的假设），刷新才回原样。
+
+**测试与门禁**
+
+- 单测新增 16 条：笔宽三档与落笔定格、两种橡皮、曲线落笔/取消/撤销、题图按题隔离与缩放/平移边界、Catmull-Rom 首尾与命中、erase 轨迹不可被整笔擦；
+- 基线：`vitest 1198 passed / 38 skipped`（1182 + 16）；E2E **51 passed**（46 + 5，新增 `draft-v4.spec.ts`：笔宽像素密度、曲线、两种橡皮、移动题图拖动/缩放/方向键/切题/刷新、390 触控尺寸）；
+- 视觉回归基线更新：设计系统页图标集 64 → 66（新增 `curve` / `move` 图标），`design-system-light/dark` 两张快照重新生成并复核；
+- `prettier` / `eslint` 0 error / `typecheck` 0 error / `build` / size guard 通过（648 文件 / 19 项技术债）；Impeccable 检测器空结果；
+- 截图：`build/draft-v4/`（1440 / 390 × 明暗 × 工具栏/加粗笔迹/整笔擦/局部擦/曲线/移动题图，24 张）。
+
 ### 草稿第三版：全屏批注层（2.4.7-draft3 预览）（2026-12-07）
 
 **主题**：删掉侧边抽屉与「在题目上写」的模式切换，草稿只剩**一块铺满可视区的透明画布**——题干、选项、答题卡都在墨迹下面，题干外的空白处也能直接写。顶部吸附一条半透明浮动工具条（提示 / 笔·直线·矩形·圆·橡皮 / 四色 / 撤销·重做·清空·白板 / 退出）；题号旁的入口胶囊打开后变「退出草稿」并抬到画布之上。批注时选项、翻页与交卷禁用，Esc 或「退出」恢复；白板仍是全屏，换成不透明白纸，墨色自动切深。**预览版本，不占正式版本号**。

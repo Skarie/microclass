@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import QuizActionBar from './QuizActionBar.vue';
 import QuizAnswerDock from './QuizAnswerDock.vue';
+import QuizDraftImageMover from './QuizDraftImageMover.vue';
 import QuizDraftOverlay from './QuizDraftOverlay.vue';
 import QuizDraftToggle from './QuizDraftToggle.vue';
 import QuizQuestionCard from './QuizQuestionCard.vue';
@@ -151,6 +152,9 @@ useQuizHotkeys({
       @close-sheet="sheetOpen = false"
       @close-drawer="drawerOpen = false"
     />
+
+    <!-- 移动题图常驻：退出批注后图片变换要保留，切题时也要按题恢复 -->
+    <QuizDraftImageMover v-if="draft" :question-id="current?.id ?? null" />
 
     <QuizDraftOverlay v-if="draft && current && draftOpen" :index="flow.currentIndex" />
   </div>

@@ -1,4 +1,4 @@
-import type { DraftPoint, DraftKind, DraftStroke } from './use-quiz-draft';
+import type { DraftPoint, DraftKind, DraftStroke, DraftWidth } from './use-quiz-draft';
 
 /**
  * 草稿几何：纯函数，不碰 DOM、不碰 canvas，方便单测。
@@ -9,11 +9,27 @@ import type { DraftPoint, DraftKind, DraftStroke } from './use-quiz-draft';
  *   - 直线：起点 → 终点
  *   - 矩形：两点当对角，任意方向拖都可以
  *   - 圆：起点是圆心，终点决定半径（像素距离），所以永远是正圆而不是椭圆
+ *   - 曲线：每个锚点一个点，点与点之间用 Catmull-Rom 转三次贝塞尔平滑
+ *   - 局部擦除：一条 kind=erase 的自由轨迹，渲染时用 destination-out 扣掉像素
  */
 
 export interface DraftBox {
   width: number;
   height: number;
+}
+
+/** 笔宽三档的像素值：细 2 / 中 4 / 粗 6（桌面 CSS px，高 DPI 由画布缩放处理） */
+export const INK_WIDTH_PX: Record<DraftWidth, number> = { thin: 2, medium: 4, thick: 6 };
+
+/** 局部擦除的笔刷直径（CSS px）：比笔迹宽，擦起来跟手 */
+export const ERASER_BRUSH_PX = 20;
+
+/** 一段三次贝塞尔（归一化坐标，含起点、两个控制点、终点） */
+export interface CurveSegment {
+  from: DraftPoint;
+  c1: DraftPoint;
+  c2: DraftPoint;
+  to: DraftPoint;
 }
 
 /** 归一化矩形（x 为左上角，w/h 非负） */
@@ -70,16 +86,16 @@ function hitRectOutline(rect: DraftRect, px: number, py: number, box: DraftBox, 
   return edges.some(([ax, ay, bx, by]) => segmentDistance(px, py, ax, ay, bx, by) <= radius);
 }
 
-function hitFree(stroke: DraftStroke, px: number, py: number, box: DraftBox, radius: number): boolean {
-  if (stroke.points.length === 0) return false;
-  if (stroke.points.length === 1) {
-    const only = stroke.points[0];
+function hitPolyline(points: DraftPoint[], px: number, py: number, box: DraftBox, radius: number): boolean {
+  if (points.length === 0) return false;
+  if (points.length === 1) {
+    const only = points[0];
     if (!only) return false;
     return Math.hypot(px - only.x * box.width, py - only.y * box.height) <= radius;
   }
-  for (let i = 1; i < stroke.points.length; i += 1) {
-    const a = stroke.points[i - 1];
-    const b = stroke.points[i];
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
     if (!a || !b) continue;
     const hit = segmentDistance(px, py, a.x * box.width, a.y * box.height, b.x * box.width, b.y * box.height);
     if (hit <= radius) return true;
@@ -88,14 +104,65 @@ function hitFree(stroke: DraftStroke, px: number, py: number, box: DraftBox, rad
 }
 
 /**
+ * Catmull-Rom → 三次贝塞尔：曲线工具用「过锚点」的平滑线，不是把点连成折线。
+ * 每个锚点两侧各取一个邻居算切线，转成标准 bezier 控制点；少于 2 个点返回空。
+ * 纯函数，渲染与命中（采样后）共用同一套曲线，保证"画出来"和"擦得到"一致。
+ */
+export function catmullRomSegments(points: DraftPoint[]): CurveSegment[] {
+  const segments: CurveSegment[] = [];
+  for (let i = 0; i < points.length - 1; i += 1) {
+    const p0 = points[i - 1] ?? points[i];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2] ?? p2;
+    if (!p0 || !p1 || !p2 || !p3) continue;
+    segments.push({
+      from: p1,
+      c1: { x: p1.x + (p2.x - p0.x) / 6, y: p1.y + (p2.y - p0.y) / 6 },
+      c2: { x: p2.x - (p3.x - p1.x) / 6, y: p2.y - (p3.y - p1.y) / 6 },
+      to: p2,
+    });
+  }
+  return segments;
+}
+
+/** 三次贝塞尔在 t 处的点（归一化坐标） */
+export function bezierPoint(segment: CurveSegment, t: number): DraftPoint {
+  const u = 1 - t;
+  const a = u * u * u;
+  const b = 3 * u * u * t;
+  const c = 3 * u * t * t;
+  const d = t * t * t;
+  return {
+    x: a * segment.from.x + b * segment.c1.x + c * segment.c2.x + d * segment.to.x,
+    y: a * segment.from.y + b * segment.c1.y + c * segment.c2.y + d * segment.to.y,
+  };
+}
+
+/** 把曲线采样成折线（命中判定用）：每段 8 个采样点足够准 */
+export function curvePolyline(points: DraftPoint[], perSegment = 8): DraftPoint[] {
+  const segments = catmullRomSegments(points);
+  const first = segments[0]?.from ?? points[0];
+  if (!first) return [];
+  const out: DraftPoint[] = [first];
+  for (const segment of segments) {
+    for (let i = 1; i <= perSegment; i += 1) out.push(bezierPoint(segment, i / perSegment));
+  }
+  return out;
+}
+
+/**
  * 命中判定（橡皮用）：端点/轨迹距离阈值内算命中。
  * 几何图形按「描边」判定，圆内部空白处擦不到，和视觉一致。
+ * 局部擦除轨迹（kind=erase）不可再被整笔擦命中，否则会"擦掉橡皮"。
  */
 export function hitStroke(stroke: DraftStroke, px: number, py: number, box: DraftBox, radius: number): boolean {
   const kind = kindOf(stroke);
   const start = stroke.points[0];
   const end = stroke.points[stroke.points.length - 1];
-  if (kind === 'free') return hitFree(stroke, px, py, box, radius);
+  if (kind === 'erase') return false;
+  if (kind === 'free') return hitPolyline(stroke.points, px, py, box, radius);
+  if (kind === 'curve') return hitPolyline(curvePolyline(stroke.points), px, py, box, radius);
   if (!start || !end) return false;
   const sx = start.x * box.width;
   const sy = start.y * box.height;
