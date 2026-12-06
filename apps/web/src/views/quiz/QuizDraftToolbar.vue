@@ -23,7 +23,7 @@ const { tool, eraseMode, board, curvePoints, curvePending, finishCurve, cancelCu
 const drawing = computed(() => ['pen', 'line', 'rect', 'circle', 'curve'].includes(tool.value));
 
 const hint = computed(() => {
-  if (tool.value === 'move') return '移动题图 · 拖动图片，方向键微调，点选后可缩放';
+  if (tool.value === 'move') return '拖动图片 · 方向键微调';
   if (tool.value === 'eraser') {
     return eraseMode.value === 'pixel' ? '橡皮 · 局部擦：只擦碰到的像素' : '橡皮 · 整笔擦：碰到哪条删哪条';
   }
