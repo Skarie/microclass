@@ -36,6 +36,14 @@
 - `prettier` / `eslint` 0 error / `typecheck` 0 error / `build` / size guard 通过（648 文件 / 19 项技术债）；Impeccable 检测器空结果；
 - 截图：`build/draft-v4/`（1440 / 390 × 明暗 × 工具栏/加粗笔迹/整笔擦/局部擦/曲线/移动题图，24 张）。
 
+**预览部署**
+
+- 镜像 `microclass:2.4.7-draft4`（sha `52910aa7dc7f`，901 MB；运行时 `MC_VERSION=2.4.7`，版本接口不变）；`.image-tag=2.4.7-draft4`；override compose `/tmp/compose-2.4.7-draft4.override.yml` 指向 draft4，正式 `microclass:2.4.7`（`c68231760564`）/ 2.4.6 / 2.4.5 / 2.4.4 全部保留；
+- 2026-12-07 **01:30:49** 首次构建完成（`569e7d44122e`），部署后复核发现桌面「移动题图」提示过长把「退出」挤到第二行，收短提示后 **01:36:43** 重建（`52910aa7dc7f`）、**01:38:04** 重新部署；force-recreate 后 readyz 第 **2 秒** 200；维护锁部署时加、完成后删；
+- 生产 Playwright 实测（`/lessons/2147/quiz` 第 7 题，题干配图）：**24/24 PASS**——7 工具、笔宽三档且默认中 4px、曲线落笔、整笔擦默认/局部擦切换、选中图自动出缩放条、拖动 `translate(36px,20px)`、放大 120%、退出保留、390 工具 44×44 且无横向溢出；截图 `build/draft-v4/prod-draft4-1440-toolbar.png`、`prod-draft4-1440-move.png`、`prod-draft4-390.png`；
+- 生产接口复核：version 仍 `2.4.7`、readyz `{"status":"ready","db":"ok","driver":"pg"}`、healthz 200、近 10 分钟 5xx=0、容器 `healthy`；
+- 回滚演练：`bash /vol1/1000/microclass-deploy/rollback-draft4.sh` → 正式 `microclass:2.4.7`（readyz 200 / version 2.4.7），再 `deploy-draft4.sh` 回到 draft4；两次均成功，回滚脚本保留；用户预览入口：刷题页题号旁「草稿」→ 全屏批注层（有配图的题可直接用「移动题图」拖图）。
+
 ### 草稿第三版：全屏批注层（2.4.7-draft3 预览）（2026-12-07）
 
 **主题**：删掉侧边抽屉与「在题目上写」的模式切换，草稿只剩**一块铺满可视区的透明画布**——题干、选项、答题卡都在墨迹下面，题干外的空白处也能直接写。顶部吸附一条半透明浮动工具条（提示 / 笔·直线·矩形·圆·橡皮 / 四色 / 撤销·重做·清空·白板 / 退出）；题号旁的入口胶囊打开后变「退出草稿」并抬到画布之上。批注时选项、翻页与交卷禁用，Esc 或「退出」恢复；白板仍是全屏，换成不透明白纸，墨色自动切深。**预览版本，不占正式版本号**。
